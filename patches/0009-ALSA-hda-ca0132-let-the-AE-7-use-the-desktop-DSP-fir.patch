@@ -1,7 +1,7 @@
-From 1b4b7a4e4ab8ac2d6aaa866462d7abbe51a5bdb7 Mon Sep 17 00:00:00 2001
+From 250732f46b2ae95af5e082844395a13c117085f4 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Mon, 28 Sep 2026 19:48:22 -0400
-Subject: [PATCH 18/24] ALSA: hda/ca0132: let the AE-7 use the desktop DSP
+Subject: [PATCH 09/11] ALSA: hda/ca0132: let the AE-7 use the desktop DSP
  firmware
 
 The AE-7 loads the generic ctefx.bin, while the Sound Blaster Z, Recon3D
@@ -18,10 +18,10 @@ Claude-Session: https://claude.ai/code/session_01Woj4ae6LQ1dsYS3VESWMhw
  1 file changed, 5 insertions(+), 3 deletions(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index f724b83..7acf7bf 100644
+index ab69001..dfb30e7 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
-@@ -9618,11 +9618,13 @@ static bool ca0132_download_dsp_images(struct hda_codec *codec)
+@@ -9617,11 +9617,13 @@ static bool ca0132_download_dsp_images(struct hda_codec *codec)
  	case QUIRK_SBZ:
  	case QUIRK_R3D:
  	case QUIRK_AE5:

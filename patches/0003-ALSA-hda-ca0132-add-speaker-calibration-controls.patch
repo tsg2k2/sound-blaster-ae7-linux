@@ -1,7 +1,7 @@
-From 43e8bd56f0b0f3e913266b50887fec1a5e735bdf Mon Sep 17 00:00:00 2001
+From a04011de7d76dcbc429e1dec6fac6f875ba89f65 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 16:54:40 -0400
-Subject: [PATCH 05/24] ALSA: hda/ca0132: add speaker calibration controls
+Subject: [PATCH 03/11] ALSA: hda/ca0132: add speaker calibration controls
 
 The DSP has per-channel speaker level, polarity and delay parameters
 (module 0x96, SPEAKER_TUNING_*), taking the level in dB (-20 to +20),
@@ -29,10 +29,10 @@ Claude-Session: https://claude.ai/code/session_01Woj4ae6LQ1dsYS3VESWMhw
  1 file changed, 313 insertions(+), 38 deletions(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index 22d5ad8..53a051b 100644
+index b243191..5957be6 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
-@@ -670,6 +670,30 @@ enum speaker_tuning_reqs {
+@@ -669,6 +669,30 @@ enum speaker_tuning_reqs {
  	SPEAKER_TUNING_MUTE                     = 0x3a,
  };
  
@@ -63,10 +63,10 @@ index 22d5ad8..53a051b 100644
  /* Surround output channel count configuration structures. */
  #define SPEAKER_CHANNEL_CFG_COUNT 5
  enum {
-@@ -1137,6 +1161,10 @@ struct ca0132_spec {
+@@ -1134,6 +1158,10 @@ struct ca0132_spec {
+ 	unsigned char ae5_filter_val;
+ 	/* ZxR Control Values */
  	unsigned char zxr_gain_set;
- 	/* AE-7 Control Values */
- 	unsigned char ae7_led_on;
 +	/* Speaker calibration, see CALIB_CHANNELS */
 +	int calib_level[CALIB_CHANNELS];
 +	unsigned int calib_delay_us[CALIB_CHANNELS];
@@ -74,7 +74,7 @@ index 22d5ad8..53a051b 100644
  
  	struct hda_codec *codec;
  	struct delayed_work unsol_hp_work;
-@@ -4657,6 +4685,121 @@ static void ca0132_alt_select_out_get_quirk_data(struct hda_codec *codec,
+@@ -4651,6 +4679,121 @@ static void ca0132_alt_select_out_get_quirk_data(struct hda_codec *codec,
  	}
  }
  
@@ -196,7 +196,7 @@ index 22d5ad8..53a051b 100644
  static int ca0132_alt_select_out_quirk_set(struct hda_codec *codec)
  {
  	const struct ca0132_alt_out_set_quirk_data *quirk_data;
-@@ -4884,6 +5027,10 @@ static int ca0132_alt_select_out(struct hda_codec *codec)
+@@ -4878,6 +5021,10 @@ static int ca0132_alt_select_out(struct hda_codec *codec)
  	if (err < 0)
  		return err;
  
@@ -207,8 +207,8 @@ index 22d5ad8..53a051b 100644
  	/* Unmute DSP now that we're done with output selection. */
  	err = dspio_set_uint_param(codec, 0x96,
  			SPEAKER_TUNING_MUTE, FLOAT_ZERO);
-@@ -6944,6 +7091,163 @@ static int ae7_add_led_switch(struct hda_codec *codec)
- 			       snd_ctl_new1(&knew, codec));
+@@ -6901,6 +7048,163 @@ static int zxr_add_headphone_gain_switch(struct hda_codec *codec)
+ 				snd_ctl_new1(&knew, codec));
  }
  
 +/*
@@ -371,7 +371,7 @@ index 22d5ad8..53a051b 100644
  /*
   * Need to create follower controls for the alternate codecs that have surround
   * capabilities.
-@@ -7179,6 +7483,9 @@ static int ca0132_build_controls(struct hda_codec *codec)
+@@ -7136,6 +7440,9 @@ static int ca0132_build_controls(struct hda_codec *codec)
  		if (err < 0)
  			return err;
  		err = ca0132_alt_add_rear_full_range_switch(codec);
@@ -381,7 +381,7 @@ index 22d5ad8..53a051b 100644
  		if (err < 0)
  			return err;
  		err = ca0132_alt_add_bass_redirection_crossover(codec);
-@@ -7772,24 +8079,6 @@ static void chipio_remap_stream(struct hda_codec *codec,
+@@ -7724,24 +8031,6 @@ static void chipio_remap_stream(struct hda_codec *codec,
  	chipio_write_no_mutex(codec, 0x19042c, 0x00000001);
  }
  
@@ -406,7 +406,7 @@ index 22d5ad8..53a051b 100644
  /*
   * If we never change these, probably only need them on initialization.
   */
-@@ -7797,23 +8086,7 @@ static void ca0132_alt_init_speaker_tuning(struct hda_codec *codec)
+@@ -7749,23 +8038,7 @@ static void ca0132_alt_init_speaker_tuning(struct hda_codec *codec)
  {
  	struct ca0132_spec *spec = codec->spec;
  	unsigned int i, tmp, start_req, end_req;
@@ -431,7 +431,7 @@ index 22d5ad8..53a051b 100644
  
  	tmp = FLOAT_ZERO;
  	dspio_set_uint_param(codec, 0x96, SPEAKER_TUNING_ENABLE_CENTER_EQ, tmp);
-@@ -7829,9 +8102,8 @@ static void ca0132_alt_init_speaker_tuning(struct hda_codec *codec)
+@@ -7781,9 +8054,8 @@ static void ca0132_alt_init_speaker_tuning(struct hda_codec *codec)
  		dspio_set_uint_param(codec, 0x96, i, tmp);
  
  
@@ -443,9 +443,9 @@ index 22d5ad8..53a051b 100644
  }
  
  /*
-@@ -8828,6 +9100,9 @@ static void ca0132_init_chip(struct hda_codec *codec)
+@@ -8769,6 +9041,9 @@ static void ca0132_init_chip(struct hda_codec *codec)
+ 
  	spec->cur_mic_boost = 0;
- 	spec->ae7_led_on = 1;
  
 +	memcpy(spec->calib_delay_us, ca0132_alt_default_delay_us(spec),
 +	       sizeof(spec->calib_delay_us));

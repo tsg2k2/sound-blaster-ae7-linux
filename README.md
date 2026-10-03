@@ -220,7 +220,7 @@ sudo ./uninstall.sh
 ## Upstream
 
 `patches/` is a `git format-patch` series against linux-stable v7.2.6
-(`sound/hda/codecs/ca0132.c`) intended for the ALSA list: 24 patches, each
+(`sound/hda/codecs/ca0132.c`) intended for the ALSA list: 11 patches, each
 building on its own and clean under `checkpatch.pl --strict`, fixes first
 where possible, then the AE-7 features. Before sending, the commits need the
 sender's `Signed-off-by:` and the kernel's AI-assistance tag in place of the
