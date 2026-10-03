@@ -1,0 +1,458 @@
+From 43e8bd56f0b0f3e913266b50887fec1a5e735bdf Mon Sep 17 00:00:00 2001
+From: Yury Ilyanok <yury.ilyanok@gmail.com>
+Date: Thu, 24 Sep 2026 16:54:40 -0400
+Subject: [PATCH 05/22] ALSA: hda/ca0132: add speaker calibration controls
+
+The DSP has per-channel speaker level, polarity and delay parameters
+(module 0x96, SPEAKER_TUNING_*), taking the level in dB (-20 to +20),
+the polarity as 0/1 and the delay in seconds (0 to 0.015). The driver
+only ever sends fixed defaults to them.
+
+Add three 6-channel controls (FL, FR, C, LFE, RL, RR) for the cards that
+use the alternative controls:
+  "Speaker Calibration Playback Volume"         -20..+20 dB (TLV)
+  "Speaker Calibration Invert Playback Switch"  on/off
+  "Speaker Calibration Delay (us)"              0..15000 us
+
+Calibration applies while the output is set to speakers and is reapplied
+on every output switch. On headphones the driver defaults are used, and
+the front polarity presets of the AE-5/AE-7 headphone output are kept.
+
+The default delay tables are now kept in microseconds and converted with
+a small integer-only helper; the resulting values are bit-identical to
+the previous floating point constants.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Woj4ae6LQ1dsYS3VESWMhw
+---
+ sound/hda/codecs/ca0132.c | 351 +++++++++++++++++++++++++++++++++-----
+ 1 file changed, 313 insertions(+), 38 deletions(-)
+
+diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
+index 22d5ad8..53a051b 100644
+--- a/sound/hda/codecs/ca0132.c
++++ b/sound/hda/codecs/ca0132.c
+@@ -670,6 +670,30 @@ enum speaker_tuning_reqs {
+ 	SPEAKER_TUNING_MUTE                     = 0x3a,
+ };
+ 
++/*
++ * Speaker calibration: per-channel level, polarity and delay on DSP module
++ * 0x96, in channel order FL, FR, C, LFE, RL, RR. The DSP takes the level
++ * in dB (-20 to +20), the polarity as 0/1 and the delay in seconds (0 to
++ * 0.015).
++ */
++#define CALIB_CHANNELS		6
++#define CALIB_LEVEL_MIN		-20
++#define CALIB_LEVEL_MAX		20
++#define CALIB_DELAY_MAX_US	15000
++
++/* Default speaker delays in microseconds. */
++static const unsigned int sbz_default_delay_us[CALIB_CHANNELS] = {
++	198, 198, 0, 0, 0, 0
++};
++
++static const unsigned int zxr_default_delay_us[CALIB_CHANNELS] = {
++	0, 0, 220, 220, 220, 220
++};
++
++static const unsigned int ae5_default_delay_us[CALIB_CHANNELS] = {
++	0, 0, 100, 100, 100, 100
++};
++
+ /* Surround output channel count configuration structures. */
+ #define SPEAKER_CHANNEL_CFG_COUNT 5
+ enum {
+@@ -1137,6 +1161,10 @@ struct ca0132_spec {
+ 	unsigned char zxr_gain_set;
+ 	/* AE-7 Control Values */
+ 	unsigned char ae7_led_on;
++	/* Speaker calibration, see CALIB_CHANNELS */
++	int calib_level[CALIB_CHANNELS];
++	unsigned int calib_delay_us[CALIB_CHANNELS];
++	unsigned char calib_invert[CALIB_CHANNELS];
+ 
+ 	struct hda_codec *codec;
+ 	struct delayed_work unsol_hp_work;
+@@ -4657,6 +4685,121 @@ static void ca0132_alt_select_out_get_quirk_data(struct hda_codec *codec,
+ 	}
+ }
+ 
++/*
++ * IEEE-754 single precision for num / den, rounded to nearest, without
++ * using the FPU. Used for DSP parameters that userspace sets as integers.
++ */
++static unsigned int ca0132_frac_to_float(int num, unsigned int den)
++{
++	unsigned int sign = 0;
++	u64 m;
++	int e;
++
++	if (!num || !den)
++		return FLOAT_ZERO;
++	if (num < 0) {
++		sign = 1U << 31;
++		num = -num;
++	}
++
++	e = 62 - fls(num);
++	m = div_u64((u64)num << e, den);
++	while (m >= (1ULL << 25)) {
++		m >>= 1;
++		e--;
++	}
++	while (m < (1ULL << 24)) {
++		m <<= 1;
++		e++;
++	}
++	m = (m + 1) >> 1;
++	if (m == (1ULL << 24)) {
++		m >>= 1;
++		e--;
++	}
++
++	return sign | ((127 + 24 - e) << 23) | ((unsigned int)m & 0x7fffff);
++}
++
++static const unsigned int *ca0132_alt_default_delay_us(struct ca0132_spec *spec)
++{
++	switch (ca0132_quirk(spec)) {
++	case QUIRK_ZXR:
++		return zxr_default_delay_us;
++	case QUIRK_AE5:
++	case QUIRK_AE7:
++		return ae5_default_delay_us;
++	default:
++		return sbz_default_delay_us;
++	}
++}
++
++static int ca0132_alt_calib_set_level(struct hda_codec *codec, int ch, int db)
++{
++	return dspio_set_uint_param(codec, 0x96,
++			SPEAKER_TUNING_FRONT_LEFT_VOL_LEVEL + ch,
++			ca0132_frac_to_float(db, 1));
++}
++
++static int ca0132_alt_calib_set_invert(struct hda_codec *codec, int ch,
++				       bool invert)
++{
++	return dspio_set_uint_param(codec, 0x96,
++			SPEAKER_TUNING_FRONT_LEFT_INVERT + ch,
++			invert ? FLOAT_ONE : FLOAT_ZERO);
++}
++
++static int ca0132_alt_calib_set_delay(struct hda_codec *codec, int ch,
++				      unsigned int us)
++{
++	return dspio_set_uint_param(codec, 0x96,
++			SPEAKER_TUNING_FRONT_LEFT_DELAY + ch,
++			ca0132_frac_to_float(us, 1000000));
++}
++
++/*
++ * Apply the speaker calibration for the current output. Calibration only
++ * applies to speakers; on headphones the driver defaults are used, and the
++ * front polarity is left to the output presets of cards that have them.
++ */
++static int ca0132_alt_set_speaker_calibration(struct hda_codec *codec)
++{
++	const struct ca0132_alt_out_set_quirk_data *quirk_data;
++	struct ca0132_spec *spec = codec->spec;
++	const unsigned int *def_delay = ca0132_alt_default_delay_us(spec);
++	bool speaker = spec->cur_out_type == SPEAKER_OUT;
++	bool preset_front_invert = false;
++	unsigned int delay;
++	int ch, err;
++
++	ca0132_alt_select_out_get_quirk_data(codec, &quirk_data);
++	if (quirk_data &&
++	    quirk_data->out_set_info[spec->cur_out_type].scp_cmds_count)
++		preset_front_invert = true;
++
++	for (ch = 0; ch < CALIB_CHANNELS; ch++) {
++		err = ca0132_alt_calib_set_level(codec, ch,
++						 speaker ? spec->calib_level[ch] : 0);
++		if (err < 0)
++			return err;
++
++		delay = speaker ? spec->calib_delay_us[ch] : def_delay[ch];
++		err = ca0132_alt_calib_set_delay(codec, ch, delay);
++		if (err < 0)
++			return err;
++
++		if (ch < 2 && !speaker && preset_front_invert)
++			continue;
++
++		err = ca0132_alt_calib_set_invert(codec, ch,
++						  speaker && spec->calib_invert[ch]);
++		if (err < 0)
++			return err;
++	}
++
++	return 0;
++}
++
+ static int ca0132_alt_select_out_quirk_set(struct hda_codec *codec)
+ {
+ 	const struct ca0132_alt_out_set_quirk_data *quirk_data;
+@@ -4884,6 +5027,10 @@ static int ca0132_alt_select_out(struct hda_codec *codec)
+ 	if (err < 0)
+ 		return err;
+ 
++	err = ca0132_alt_set_speaker_calibration(codec);
++	if (err < 0)
++		return err;
++
+ 	/* Unmute DSP now that we're done with output selection. */
+ 	err = dspio_set_uint_param(codec, 0x96,
+ 			SPEAKER_TUNING_MUTE, FLOAT_ZERO);
+@@ -6944,6 +7091,163 @@ static int ae7_add_led_switch(struct hda_codec *codec)
+ 			       snd_ctl_new1(&knew, codec));
+ }
+ 
++/*
++ * Speaker calibration controls: one value per channel (FL, FR, C, LFE, RL,
++ * RR). They take effect while the output is set to speakers.
++ */
++enum {
++	CALIB_CTL_LEVEL,
++	CALIB_CTL_INVERT,
++	CALIB_CTL_DELAY,
++};
++
++static const DECLARE_TLV_DB_SCALE(ca0132_calib_level_tlv,
++				  CALIB_LEVEL_MIN * 100, 100, 0);
++
++static int ca0132_alt_calib_info(struct snd_kcontrol *kcontrol,
++				 struct snd_ctl_elem_info *uinfo)
++{
++	uinfo->count = CALIB_CHANNELS;
++
++	switch (kcontrol->private_value) {
++	case CALIB_CTL_LEVEL:
++		uinfo->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
++		uinfo->value.integer.min = 0;
++		uinfo->value.integer.max = CALIB_LEVEL_MAX - CALIB_LEVEL_MIN;
++		break;
++	case CALIB_CTL_INVERT:
++		uinfo->type = SNDRV_CTL_ELEM_TYPE_BOOLEAN;
++		uinfo->value.integer.min = 0;
++		uinfo->value.integer.max = 1;
++		break;
++	default:
++		uinfo->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
++		uinfo->value.integer.min = 0;
++		uinfo->value.integer.max = CALIB_DELAY_MAX_US;
++		break;
++	}
++
++	return 0;
++}
++
++static int ca0132_alt_calib_get(struct snd_kcontrol *kcontrol,
++				struct snd_ctl_elem_value *ucontrol)
++{
++	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
++	struct ca0132_spec *spec = codec->spec;
++	long *valp = ucontrol->value.integer.value;
++	int ch;
++
++	for (ch = 0; ch < CALIB_CHANNELS; ch++) {
++		switch (kcontrol->private_value) {
++		case CALIB_CTL_LEVEL:
++			valp[ch] = spec->calib_level[ch] - CALIB_LEVEL_MIN;
++			break;
++		case CALIB_CTL_INVERT:
++			valp[ch] = spec->calib_invert[ch];
++			break;
++		default:
++			valp[ch] = spec->calib_delay_us[ch];
++			break;
++		}
++	}
++
++	return 0;
++}
++
++static int ca0132_alt_calib_put(struct snd_kcontrol *kcontrol,
++				struct snd_ctl_elem_value *ucontrol)
++{
++	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
++	struct ca0132_spec *spec = codec->spec;
++	long *valp = ucontrol->value.integer.value;
++	bool speaker = spec->cur_out_type == SPEAKER_OUT;
++	int ch, changed = 0;
++
++	for (ch = 0; ch < CALIB_CHANNELS; ch++) {
++		switch (kcontrol->private_value) {
++		case CALIB_CTL_LEVEL:
++			if (valp[ch] < 0 ||
++			    valp[ch] > CALIB_LEVEL_MAX - CALIB_LEVEL_MIN)
++				return -EINVAL;
++			break;
++		case CALIB_CTL_INVERT:
++			if (valp[ch] < 0 || valp[ch] > 1)
++				return -EINVAL;
++			break;
++		default:
++			if (valp[ch] < 0 || valp[ch] > CALIB_DELAY_MAX_US)
++				return -EINVAL;
++			break;
++		}
++	}
++
++	CLASS(snd_hda_power, pm)(codec);
++	for (ch = 0; ch < CALIB_CHANNELS; ch++) {
++		switch (kcontrol->private_value) {
++		case CALIB_CTL_LEVEL:
++			if (spec->calib_level[ch] == valp[ch] + CALIB_LEVEL_MIN)
++				continue;
++			spec->calib_level[ch] = valp[ch] + CALIB_LEVEL_MIN;
++			if (speaker)
++				ca0132_alt_calib_set_level(codec, ch,
++							   spec->calib_level[ch]);
++			break;
++		case CALIB_CTL_INVERT:
++			if (spec->calib_invert[ch] == valp[ch])
++				continue;
++			spec->calib_invert[ch] = valp[ch];
++			if (speaker)
++				ca0132_alt_calib_set_invert(codec, ch,
++							    spec->calib_invert[ch]);
++			break;
++		default:
++			if (spec->calib_delay_us[ch] == valp[ch])
++				continue;
++			spec->calib_delay_us[ch] = valp[ch];
++			if (speaker)
++				ca0132_alt_calib_set_delay(codec, ch,
++							   spec->calib_delay_us[ch]);
++			break;
++		}
++		changed = 1;
++	}
++
++	return changed;
++}
++
++static int ca0132_alt_add_speaker_calibration(struct hda_codec *codec)
++{
++	static const char * const names[] = {
++		[CALIB_CTL_LEVEL] = "Speaker Calibration Playback Volume",
++		[CALIB_CTL_INVERT] = "Speaker Calibration Invert Playback Switch",
++		[CALIB_CTL_DELAY] = "Speaker Calibration Delay (us)",
++	};
++	struct snd_kcontrol_new knew = {
++		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
++		.info = ca0132_alt_calib_info,
++		.get = ca0132_alt_calib_get,
++		.put = ca0132_alt_calib_put,
++	};
++	int i, err;
++
++	for (i = 0; i < ARRAY_SIZE(names); i++) {
++		knew.name = names[i];
++		knew.private_value = i;
++		knew.access = SNDRV_CTL_ELEM_ACCESS_READWRITE;
++		knew.tlv.p = NULL;
++		if (i == CALIB_CTL_LEVEL) {
++			knew.access |= SNDRV_CTL_ELEM_ACCESS_TLV_READ;
++			knew.tlv.p = ca0132_calib_level_tlv;
++		}
++		err = snd_hda_ctl_add(codec, 0, snd_ctl_new1(&knew, codec));
++		if (err < 0)
++			return err;
++	}
++
++	return 0;
++}
++
+ /*
+  * Need to create follower controls for the alternate codecs that have surround
+  * capabilities.
+@@ -7179,6 +7483,9 @@ static int ca0132_build_controls(struct hda_codec *codec)
+ 		if (err < 0)
+ 			return err;
+ 		err = ca0132_alt_add_rear_full_range_switch(codec);
++		if (err < 0)
++			return err;
++		err = ca0132_alt_add_speaker_calibration(codec);
+ 		if (err < 0)
+ 			return err;
+ 		err = ca0132_alt_add_bass_redirection_crossover(codec);
+@@ -7772,24 +8079,6 @@ static void chipio_remap_stream(struct hda_codec *codec,
+ 	chipio_write_no_mutex(codec, 0x19042c, 0x00000001);
+ }
+ 
+-/*
+- * Default speaker tuning values setup for alternative codecs.
+- */
+-static const unsigned int sbz_default_delay_values[] = {
+-	/* Non-zero values are floating point 0.000198. */
+-	0x394f9e38, 0x394f9e38, 0x00000000, 0x00000000, 0x00000000, 0x00000000
+-};
+-
+-static const unsigned int zxr_default_delay_values[] = {
+-	/* Non-zero values are floating point 0.000220. */
+-	0x00000000, 0x00000000, 0x3966afcd, 0x3966afcd, 0x3966afcd, 0x3966afcd
+-};
+-
+-static const unsigned int ae5_default_delay_values[] = {
+-	/* Non-zero values are floating point 0.000100. */
+-	0x00000000, 0x00000000, 0x38d1b717, 0x38d1b717, 0x38d1b717, 0x38d1b717
+-};
+-
+ /*
+  * If we never change these, probably only need them on initialization.
+  */
+@@ -7797,23 +8086,7 @@ static void ca0132_alt_init_speaker_tuning(struct hda_codec *codec)
+ {
+ 	struct ca0132_spec *spec = codec->spec;
+ 	unsigned int i, tmp, start_req, end_req;
+-	const unsigned int *values;
+-
+-	switch (ca0132_quirk(spec)) {
+-	case QUIRK_SBZ:
+-		values = sbz_default_delay_values;
+-		break;
+-	case QUIRK_ZXR:
+-		values = zxr_default_delay_values;
+-		break;
+-	case QUIRK_AE5:
+-	case QUIRK_AE7:
+-		values = ae5_default_delay_values;
+-		break;
+-	default:
+-		values = sbz_default_delay_values;
+-		break;
+-	}
++	const unsigned int *values = ca0132_alt_default_delay_us(spec);
+ 
+ 	tmp = FLOAT_ZERO;
+ 	dspio_set_uint_param(codec, 0x96, SPEAKER_TUNING_ENABLE_CENTER_EQ, tmp);
+@@ -7829,9 +8102,8 @@ static void ca0132_alt_init_speaker_tuning(struct hda_codec *codec)
+ 		dspio_set_uint_param(codec, 0x96, i, tmp);
+ 
+ 
+-	for (i = 0; i < 6; i++)
+-		dspio_set_uint_param(codec, 0x96,
+-				SPEAKER_TUNING_FRONT_LEFT_DELAY + i, values[i]);
++	for (i = 0; i < CALIB_CHANNELS; i++)
++		ca0132_alt_calib_set_delay(codec, i, values[i]);
+ }
+ 
+ /*
+@@ -8828,6 +9100,9 @@ static void ca0132_init_chip(struct hda_codec *codec)
+ 	spec->cur_mic_boost = 0;
+ 	spec->ae7_led_on = 1;
+ 
++	memcpy(spec->calib_delay_us, ca0132_alt_default_delay_us(spec),
++	       sizeof(spec->calib_delay_us));
++
+ 	for (i = 0; i < VNODES_COUNT; i++) {
+ 		spec->vnode_lvol[i] = 0x5a;
+ 		spec->vnode_rvol[i] = 0x5a;
+-- 
+2.43.0
+

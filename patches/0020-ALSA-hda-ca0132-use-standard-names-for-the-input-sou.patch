@@ -1,0 +1,42 @@
+From efd4d4091f6cb9b089b5e8ee089cd8e2f388a800 Mon Sep 17 00:00:00 2001
+From: Yury Ilyanok <yury.ilyanok@gmail.com>
+Date: Thu, 1 Oct 2026 10:32:37 -0400
+Subject: [PATCH 20/22] ALSA: hda/ca0132: use standard names for the input
+ sources
+
+The "Input Source" items were "Microphone", "Line In" and "Front
+Microphone", which no user space mapping knows. Use the standard source
+names from the control naming conventions, "Mic", "Line" and "Front Mic",
+so that PipeWire/PulseAudio's alsa-card-profile maps them to its regular
+input ports.
+
+Saved mixer states that stored the old item names fall back to the first
+source once.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Woj4ae6LQ1dsYS3VESWMhw
+---
+ sound/hda/codecs/ca0132.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
+index 72701ec..679b407 100644
+--- a/sound/hda/codecs/ca0132.c
++++ b/sound/hda/codecs/ca0132.c
+@@ -96,7 +96,12 @@ enum {
+ };
+ 
+ /* Strings for Input Source Enum Control */
+-static const char *const in_src_str[3] = { "Microphone", "Line In", "Front Microphone" };
++/*
++ * Input source names, following the ALSA control name conventions
++ * (Documentation/sound/designs/control-names.rst), so that user space such
++ * as PipeWire's alsa-card-profile maps them to its standard input ports.
++ */
++static const char *const in_src_str[3] = { "Mic", "Line", "Front Mic" };
+ #define IN_SRC_NUM_OF_INPUTS 3
+ enum {
+ 	REAR_MIC,
+-- 
+2.43.0
+

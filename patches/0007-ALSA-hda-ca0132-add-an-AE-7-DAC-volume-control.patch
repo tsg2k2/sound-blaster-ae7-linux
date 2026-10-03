@@ -1,0 +1,172 @@
+From 2a4f6557dac258430f6233a1ce177d23ff59c96e Mon Sep 17 00:00:00 2001
+From: Yury Ilyanok <yury.ilyanok@gmail.com>
+Date: Thu, 24 Sep 2026 16:58:08 -0400
+Subject: [PATCH 07/22] ALSA: hda/ca0132: add an AE-7 DAC volume control
+
+The AE-7 DAC has left/right attenuation registers (0x0f/0x10 behind
+region2 group 0x48) in 0.5 dB steps, with 0xff muting. The driver sets
+them to a fixed 0x04 (-2 dB).
+
+Expose them as "AE-7: DAC Playback Volume", -89.5 to 0 dB in 0.5 dB
+steps with the lowest step muting, defaulting to the current -2 dB. The
+value is reapplied when the DSP is set up again. It can only attenuate,
+so it cannot raise the output above the current level.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Woj4ae6LQ1dsYS3VESWMhw
+---
+ sound/hda/codecs/ca0132.c | 96 +++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 93 insertions(+), 3 deletions(-)
+
+diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
+index 090e05c..668debb 100644
+--- a/sound/hda/codecs/ca0132.c
++++ b/sound/hda/codecs/ca0132.c
+@@ -153,6 +153,7 @@ enum {
+ 	BASS_REDIRECTION,
+ 	BASS_REDIRECTION_XOVER,
+ 	AE7_LED_SWITCH,
++	AE7_DAC_VOLUME,
+ #define EFFECTS_COUNT  (EFFECT_END_NID - EFFECT_START_NID)
+ };
+ 
+@@ -1161,6 +1162,7 @@ struct ca0132_spec {
+ 	unsigned char zxr_gain_set;
+ 	/* AE-7 Control Values */
+ 	unsigned char ae7_led_on;
++	unsigned char ae7_dac_vol[2];
+ 	/* Speaker calibration, see CALIB_CHANNELS */
+ 	int calib_level[CALIB_CHANNELS];
+ 	unsigned int calib_delay_us[CALIB_CHANNELS];
+@@ -5682,6 +5684,23 @@ static void ae7_led_set(struct hda_codec *codec, long val)
+ 	ca0113_mmio_gpio_set(codec, 1, val);
+ }
+ 
++/*
++ * The AE-7 DAC has left/right attenuation registers 0x0f/0x10 behind
++ * region2 group 0x48, in 0.5 dB steps (0 = 0 dB, 0xff = mute). Here they
++ * are a separate control, value 1..AE7_DAC_VOL_MAX maps to -89.5..0 dB and
++ * 0 mutes.
++ */
++#define AE7_DAC_VOL_MAX		180
++#define AE7_DAC_VOL_DEFAULT	(AE7_DAC_VOL_MAX - 4)
++
++static void ae7_dac_volume_set(struct hda_codec *codec, int ch,
++			       unsigned int val)
++{
++	unsigned int att = val ? AE7_DAC_VOL_MAX - val : 0xff;
++
++	ca0113_mmio_command_set(codec, 0x48, 0x0f + ch, att);
++}
++
+ /*
+  * Manual output selection (HP/Speaker Playback Switch or alt Output Select)
+  * is meaningful only when HP/Speaker auto-detect is disabled, since the
+@@ -7081,6 +7100,72 @@ static int zxr_add_headphone_gain_switch(struct hda_codec *codec)
+ 				snd_ctl_new1(&knew, codec));
+ }
+ 
++static const DECLARE_TLV_DB_SCALE(ae7_dac_vol_tlv, -AE7_DAC_VOL_MAX * 50,
++				  50, 1);
++
++static int ae7_dac_volume_info(struct snd_kcontrol *kcontrol,
++			       struct snd_ctl_elem_info *uinfo)
++{
++	uinfo->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
++	uinfo->count = 2;
++	uinfo->value.integer.min = 0;
++	uinfo->value.integer.max = AE7_DAC_VOL_MAX;
++	return 0;
++}
++
++static int ae7_dac_volume_get(struct snd_kcontrol *kcontrol,
++			      struct snd_ctl_elem_value *ucontrol)
++{
++	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
++	struct ca0132_spec *spec = codec->spec;
++
++	ucontrol->value.integer.value[0] = spec->ae7_dac_vol[0];
++	ucontrol->value.integer.value[1] = spec->ae7_dac_vol[1];
++	return 0;
++}
++
++static int ae7_dac_volume_put(struct snd_kcontrol *kcontrol,
++			      struct snd_ctl_elem_value *ucontrol)
++{
++	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
++	struct ca0132_spec *spec = codec->spec;
++	long *valp = ucontrol->value.integer.value;
++	int ch, changed = 0;
++
++	for (ch = 0; ch < 2; ch++)
++		if (valp[ch] < 0 || valp[ch] > AE7_DAC_VOL_MAX)
++			return -EINVAL;
++
++	CLASS(snd_hda_power, pm)(codec);
++	guard(mutex)(&spec->chipio_mutex);
++	for (ch = 0; ch < 2; ch++) {
++		if (spec->ae7_dac_vol[ch] == valp[ch])
++			continue;
++		spec->ae7_dac_vol[ch] = valp[ch];
++		ae7_dac_volume_set(codec, ch, valp[ch]);
++		changed = 1;
++	}
++
++	return changed;
++}
++
++static int ae7_add_dac_volume(struct hda_codec *codec)
++{
++	struct snd_kcontrol_new knew = {
++		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
++		.name = "AE-7: DAC Playback Volume",
++		.access = SNDRV_CTL_ELEM_ACCESS_READWRITE |
++			  SNDRV_CTL_ELEM_ACCESS_TLV_READ,
++		.info = ae7_dac_volume_info,
++		.get = ae7_dac_volume_get,
++		.put = ae7_dac_volume_put,
++		.tlv = { .p = ae7_dac_vol_tlv },
++	};
++
++	return snd_hda_ctl_add(codec, AE7_DAC_VOLUME,
++			       snd_ctl_new1(&knew, codec));
++}
++
+ static int ae7_add_led_switch(struct hda_codec *codec)
+ {
+ 	struct snd_kcontrol_new knew =
+@@ -7521,6 +7606,9 @@ static int ca0132_build_controls(struct hda_codec *codec)
+ 			err = ae7_add_led_switch(codec);
+ 			if (err < 0)
+ 				return err;
++			err = ae7_add_dac_volume(codec);
++			if (err < 0)
++				return err;
+ 		}
+ 		break;
+ 	case QUIRK_ZXR:
+@@ -8776,9 +8864,9 @@ static void ae7_setup_defaults(struct hda_codec *codec)
+ 	ca0113_mmio_gpio_set(codec, 0, true);
+ 	ca0113_mmio_gpio_set(codec, 1, spec->ae7_led_on);
+ 
+-	/* Volume control related. */
+-	ca0113_mmio_command_set(codec, 0x48, 0x0f, 0x04);
+-	ca0113_mmio_command_set(codec, 0x48, 0x10, 0x04);
++	/* DAC volume, see ae7_dac_volume_set(). */
++	ae7_dac_volume_set(codec, 0, spec->ae7_dac_vol[0]);
++	ae7_dac_volume_set(codec, 1, spec->ae7_dac_vol[1]);
+ 	ca0113_mmio_command_set_type2(codec, 0x48, 0x07, 0x80);
+ 
+ 	/* out, in effects + voicefx */
+@@ -9104,6 +9192,8 @@ static void ca0132_init_chip(struct hda_codec *codec)
+ 
+ 	spec->cur_mic_boost = 0;
+ 	spec->ae7_led_on = 1;
++	spec->ae7_dac_vol[0] = AE7_DAC_VOL_DEFAULT;
++	spec->ae7_dac_vol[1] = AE7_DAC_VOL_DEFAULT;
+ 
+ 	memcpy(spec->calib_delay_us, ca0132_alt_default_delay_us(spec),
+ 	       sizeof(spec->calib_delay_us));
+-- 
+2.43.0
+

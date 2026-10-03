@@ -1,0 +1,299 @@
+From 2c5b3b39711b6a2a35b8aa81ece982945fca3227 Mon Sep 17 00:00:00 2001
+From: Yury Ilyanok <yury.ilyanok@gmail.com>
+Date: Mon, 28 Sep 2026 13:31:12 -0400
+Subject: [PATCH 16/22] ALSA: hda/ca0132: align the AE-7 DSP streams at
+ playback start
+
+Playback through the AE-7's DSP came out distorted on most stream starts:
+the samples reached the DSP in blocks at wrong offsets, in a pattern
+repeating every 192 frames at 48 kHz, for the life of the stream. About
+4 in 5 starts were affected, through PipeWire and raw ALSA alike, at any
+rate, format, channel count or period size, and the stock driver behaves
+the same. Measured through "What U Hear" and confirmed acoustically with
+the card's own microphone against Direct Mode playback as the control.
+
+Restarting the two chip streams around the DSP, 5 (host -> DSP input) and
+0x18 (DSP output -> DAC link), in prepare before the converter is assigned
+its stream aligns the data with the DSP's processing blocks. Both restarts
+are needed, and they must happen while no data flows: restarting with the
+converter already assigned, or either stream alone, does not help. When
+Direct Mode is switched off under a running stream the same restarts
+happen with data flowing, so take the stream off the converter around
+them.
+
+Two things about the first playback after the DSP setup: stream 5 as the
+setup enables it plays with garbage on the right channel once restarted
+this way, until the chip has started it itself off a converter assignment
+with the stream off (which the stock driver's first stream does), so give
+it such an assignment with nothing behind it first; and the first stream
+through the DSP is misaligned whatever is done before it starts, so it is
+re-aligned the same way from a work item once it runs. 0 of 150 starts
+distorted afterwards, from fresh loads included.
+
+A prepare without hw_free in between (xrun recovery, drop + prepare)
+still has the converter on its stream, so take it off before the
+restarts. If playback is cleaned up while the DSP is being downloaded,
+forget the stream before returning early, so that no later Direct Mode
+switch uses it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Woj4ae6LQ1dsYS3VESWMhw
+---
+ sound/hda/codecs/ca0132.c | 167 ++++++++++++++++++++++++++++++++++----
+ 1 file changed, 151 insertions(+), 16 deletions(-)
+
+diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
+index cf19499..78fb92a 100644
+--- a/sound/hda/codecs/ca0132.c
++++ b/sound/hda/codecs/ca0132.c
+@@ -1171,6 +1171,12 @@ struct ca0132_spec {
+ 	/* Prepared playback stream (rate 0: none), for switching modes live */
+ 	unsigned int ae7_play_rate;
+ 	unsigned int ae7_play_channels;
++	unsigned int ae7_stream_tag;
++	unsigned int ae7_stream_fmt;
++	unsigned char ae7_dsp_primed;
++	struct snd_pcm_substream *ae7_substream;
++	struct delayed_work ae7_prime_work;
++	unsigned int ae7_prime_tries;
+ 	/* serializes Direct Mode switching with playback prepare and cleanup */
+ 	struct mutex ae7_direct_mutex;
+ 	/* Speaker calibration, see CALIB_CHANNELS */
+@@ -3980,6 +3986,11 @@ static int ca0132_playback_pcm_open(struct hda_pcm_stream *hinfo,
+ 					  &ae7_direct_rate_list);
+ }
+ 
++static void ae7_dsp_align(struct hda_codec *codec);
++static void ae7_dsp_prime(struct hda_codec *codec, unsigned int stream_tag,
++			  unsigned int format);
++static void ae7_prime_work(struct work_struct *work);
++
+ static int ca0132_playback_pcm_prepare(struct hda_pcm_stream *hinfo,
+ 			struct hda_codec *codec,
+ 			unsigned int stream_tag,
+@@ -3988,25 +3999,39 @@ static int ca0132_playback_pcm_prepare(struct hda_pcm_stream *hinfo,
+ {
+ 	struct ca0132_spec *spec = codec->spec;
+ 
+-	if (ca0132_quirk(spec) == QUIRK_AE7 &&
+-	    /*
+-	     * The rate and channel limits are set at open time for the mode
+-	     * in effect then; Direct Mode may have been switched since.
+-	     */
+-	    !ae7_format_ok(spec->ae7_direct, substream->runtime->rate,
++	if (ca0132_quirk(spec) != QUIRK_AE7) {
++		snd_hda_codec_setup_stream(codec, spec->dacs[0], stream_tag, 0,
++					   format);
++		return 0;
++	}
++
++	guard(mutex)(&spec->ae7_direct_mutex);
++	/*
++	 * The rate and channel limits are set at open time for the mode in
++	 * effect then; Direct Mode may have been switched since.
++	 */
++	if (!ae7_format_ok(spec->ae7_direct, substream->runtime->rate,
+ 			   substream->runtime->channels))
+ 		return -EINVAL;
+-
+-	snd_hda_codec_setup_stream(codec, spec->dacs[0], stream_tag, 0, format);
+-
+-	if (ca0132_quirk(spec) == QUIRK_AE7) {
+-		guard(mutex)(&spec->ae7_direct_mutex);
+-		spec->ae7_play_rate = substream->runtime->rate;
+-		spec->ae7_play_channels = substream->runtime->channels;
+-		if (spec->ae7_direct)
+-			ae7_direct_start(codec, spec->ae7_play_rate,
+-					 spec->ae7_play_channels);
++	if (!spec->ae7_direct) {
++		/*
++		 * A prepare without hw_free in between (after an xrun, or
++		 * drop + prepare) still has the converter on its stream;
++		 * the DSP streams only align while no data flows.
++		 */
++		snd_hda_codec_cleanup_stream(codec, spec->dacs[0]);
++		ae7_dsp_prime(codec, stream_tag, format);
++		ae7_dsp_align(codec);
+ 	}
++	snd_hda_codec_setup_stream(codec, spec->dacs[0], stream_tag, 0, format);
++	spec->ae7_play_rate = substream->runtime->rate;
++	spec->ae7_play_channels = substream->runtime->channels;
++	spec->ae7_stream_tag = stream_tag;
++	spec->ae7_stream_fmt = format;
++	spec->ae7_substream = substream;
++	if (spec->ae7_direct)
++		ae7_direct_start(codec, spec->ae7_play_rate,
++				 spec->ae7_play_channels);
+ 
+ 	return 0;
+ }
+@@ -4017,6 +4042,17 @@ static int ca0132_playback_pcm_cleanup(struct hda_pcm_stream *hinfo,
+ {
+ 	struct ca0132_spec *spec = codec->spec;
+ 
++	if (ca0132_quirk(spec) == QUIRK_AE7) {
++		cancel_delayed_work_sync(&spec->ae7_prime_work);
++		if (spec->dsp_state == DSP_DOWNLOADING) {
++			/* forget the stream; the DSP setup resets the chip */
++			guard(mutex)(&spec->ae7_direct_mutex);
++			spec->ae7_play_rate = 0;
++			spec->ae7_substream = NULL;
++			spec->ae7_direct_streaming = 0;
++		}
++	}
++
+ 	if (spec->dsp_state == DSP_DOWNLOADING)
+ 		return 0;
+ 
+@@ -4031,6 +4067,7 @@ static int ca0132_playback_pcm_cleanup(struct hda_pcm_stream *hinfo,
+ 	if (ca0132_quirk(spec) == QUIRK_AE7) {
+ 		guard(mutex)(&spec->ae7_direct_mutex);
+ 		spec->ae7_play_rate = 0;
++		spec->ae7_substream = NULL;
+ 		if (spec->ae7_direct_streaming)
+ 			ae7_direct_stop(codec);
+ 	}
+@@ -8945,6 +8982,86 @@ static void ae7_stream_off_no_mutex(struct hda_codec *codec,
+ 		chipio_set_stream_control(codec, stream, 0);
+ }
+ 
++/*
++ * On the AE-7, playback through the DSP came out distorted on most stream
++ * starts: the samples reached the DSP in blocks at wrong offsets, in a
++ * pattern repeating every 192 frames at 48 kHz, for the life of the stream
++ * (with the stock driver as well). Restarting the two chip streams around
++ * the DSP, 5 (host -> DSP input) and 0x18 (DSP output -> DAC link), before
++ * the host stream is set up aligns the data with the DSP's processing
++ * blocks: 0 of 60 starts distorted afterwards, against about 4 of 5 before.
++ * Both restarts are needed, and they only work before the converter is
++ * assigned its stream (the streams then restart without data flowing).
++ */
++static void ae7_dsp_align(struct hda_codec *codec)
++{
++	struct ca0132_spec *spec = codec->spec;
++
++	if (spec->dsp_state != DSP_DOWNLOADED)
++		return;
++
++	guard(mutex)(&spec->chipio_mutex);
++	ae7_stream_off_no_mutex(codec, 0x05);
++	ae7_stream_on_no_mutex(codec, 0x05);
++	ae7_stream_off_no_mutex(codec, 0x18);
++	ae7_stream_on_no_mutex(codec, 0x18);
++}
++
++/*
++ * Stream 5 as enabled by the DSP setup, and restarted by ae7_dsp_align()
++ * from there, plays with garbage on the right channel. It is right once the
++ * chip has started the stream itself, off the converter being assigned a
++ * stream while stream 5 is off, and stays right through later restarts. So
++ * before the first DSP playback after a setup, assign the converter its
++ * stream once with nothing behind it and take it away again; this has to
++ * happen at playback time, doing it at the end of the setup does not work.
++ */
++static void ae7_dsp_prime(struct hda_codec *codec, unsigned int stream_tag,
++			  unsigned int format)
++{
++	struct ca0132_spec *spec = codec->spec;
++
++	if (spec->ae7_dsp_primed || spec->dsp_state != DSP_DOWNLOADED)
++		return;
++	scoped_guard(mutex, &spec->chipio_mutex) {
++		ae7_stream_off_no_mutex(codec, 0x05);
++		ae7_stream_off_no_mutex(codec, 0x18);
++		ae7_stream_on_no_mutex(codec, 0x18);
++	}
++	snd_hda_codec_setup_stream(codec, spec->dacs[0], stream_tag, 0, format);
++	snd_hda_codec_cleanup_stream(codec, spec->dacs[0]);
++	/*
++	 * The first stream through the DSP still comes out misaligned
++	 * whatever is done before it starts; re-align it once it runs.
++	 */
++	spec->ae7_prime_tries = 0;
++	schedule_delayed_work(&spec->ae7_prime_work, msecs_to_jiffies(100));
++	spec->ae7_dsp_primed = 1;
++}
++
++static void ae7_prime_work(struct work_struct *work)
++{
++	struct ca0132_spec *spec = container_of(work, struct ca0132_spec,
++						ae7_prime_work.work);
++	struct hda_codec *codec = spec->codec;
++	struct snd_pcm_substream *substream;
++
++	guard(mutex)(&spec->ae7_direct_mutex);
++	substream = spec->ae7_substream;
++	if (spec->ae7_direct || !substream)
++		return;
++	if (substream->runtime->state != SNDRV_PCM_STATE_RUNNING) {
++		if (++spec->ae7_prime_tries < 50)
++			schedule_delayed_work(&spec->ae7_prime_work,
++					      msecs_to_jiffies(100));
++		return;
++	}
++	snd_hda_codec_cleanup_stream(codec, spec->dacs[0]);
++	ae7_dsp_align(codec);
++	snd_hda_codec_setup_stream(codec, spec->dacs[0], spec->ae7_stream_tag,
++				   0, spec->ae7_stream_fmt);
++}
++
+ static void ae7_direct_set_routing(struct hda_codec *codec, bool direct)
+ {
+ 	struct ca0132_spec *spec = codec->spec;
+@@ -9104,7 +9221,21 @@ static int ae7_direct_set(struct hda_codec *codec, bool on)
+ 		ae7_direct_stop(codec);
+ 	spec->ae7_direct = on;
+ 	spec->ae7_direct_rate = 0;
++	/*
++	 * Moving a running stream back to the DSP: take it off the converter
++	 * while the DSP streams restart, so that they align (see
++	 * ae7_dsp_align()); a few frames are lost.
++	 */
++	if (!on && rate)
++		snd_hda_codec_cleanup_stream(codec, spec->dacs[0]);
+ 	ae7_direct_set_routing(codec, on);
++	if (!on && rate) {
++		ae7_dsp_prime(codec, spec->ae7_stream_tag, spec->ae7_stream_fmt);
++		ae7_dsp_align(codec);
++		snd_hda_codec_setup_stream(codec, spec->dacs[0],
++					   spec->ae7_stream_tag, 0,
++					   spec->ae7_stream_fmt);
++	}
+ 	if (on && rate)
+ 		ae7_direct_start(codec, rate, channels);
+ 	ae7_dac_volume_update(codec);
+@@ -9394,6 +9525,7 @@ static void ae7_setup_defaults(struct hda_codec *codec)
+ 
+ 	/* The DSP setup above restored the DSP routing and 96 kHz clock. */
+ 	spec->ae7_direct_rate = 0;
++	spec->ae7_dsp_primed = 0;
+ 	if (spec->ae7_direct)
+ 		ae7_direct_set_routing(codec, true);
+ 	ca0113_mmio_command_set_type2(codec, 0x48, 0x07, 0x80);
+@@ -10548,6 +10680,7 @@ static void ca0132_free(struct hda_codec *codec)
+ 	struct ca0132_spec *spec = codec->spec;
+ 
+ 	cancel_delayed_work_sync(&spec->unsol_hp_work);
++	cancel_delayed_work_sync(&spec->ae7_prime_work);
+ 	snd_hda_power_up(codec);
+ 	switch (ca0132_quirk(spec)) {
+ 	case QUIRK_SBZ:
+@@ -11023,6 +11156,7 @@ static int ca0132_codec_probe(struct hda_codec *codec,
+ 	spec->base_exit_verbs = ca0132_base_exit_verbs;
+ 
+ 	INIT_DELAYED_WORK(&spec->unsol_hp_work, ca0132_unsol_hp_delayed);
++	INIT_DELAYED_WORK(&spec->ae7_prime_work, ae7_prime_work);
+ 
+ 	ca0132_init_chip(codec);
+ 
+@@ -11095,6 +11229,7 @@ static int ca0132_codec_suspend(struct hda_codec *codec)
+ 		return 0;
+ 
+ 	cancel_delayed_work_sync(&spec->unsol_hp_work);
++	cancel_delayed_work_sync(&spec->ae7_prime_work);
+ 	return 0;
+ }
+ 
+-- 
+2.43.0
+

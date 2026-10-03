@@ -1,0 +1,55 @@
+From 79f5765036a2e5306f9cff2563b818d9f2df3576 Mon Sep 17 00:00:00 2001
+From: Yury Ilyanok <yury.ilyanok@gmail.com>
+Date: Sun, 27 Sep 2026 14:42:29 -0400
+Subject: [PATCH 12/22] ALSA: hda/ca0132: start with all effects off
+
+The initial effect on/off states are taken from ca0132_effects[].reqs[0],
+the DSP request number of each effect, so effects whose request number
+is 0 start off and all others on. That does not match the table's own
+defaults (def_vals[0]): on the alternative codecs this turns on
+Crystalizer, Dialog Plus, Smart Volume, X-Bass and the equalizer at
+non-zero levels by default, audibly processing all output.
+
+Start with every effect off, so the output is unprocessed until an
+effect is enabled. Saved mixer settings still override this.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Woj4ae6LQ1dsYS3VESWMhw
+---
+ sound/hda/codecs/ca0132.c | 11 +++++------
+ 1 file changed, 5 insertions(+), 6 deletions(-)
+
+diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
+index d859427..81306ad 100644
+--- a/sound/hda/codecs/ca0132.c
++++ b/sound/hda/codecs/ca0132.c
+@@ -9150,7 +9150,6 @@ static void ca0132_init_chip(struct hda_codec *codec)
+ 	struct ca0132_spec *spec = codec->spec;
+ 	int num_fx;
+ 	int i;
+-	unsigned int on;
+ 
+ 	mutex_init(&spec->chipio_mutex);
+ 
+@@ -9192,13 +9191,13 @@ static void ca0132_init_chip(struct hda_codec *codec)
+ 	}
+ 
+ 	/*
+-	 * Default states for effects are in ca0132_effects[].
++	 * All effects start off, so the output is not processed unless an
++	 * effect is enabled. ca0132_setup_effects() sends these states to
++	 * the DSP.
+ 	 */
+ 	num_fx = OUT_EFFECTS_COUNT + IN_EFFECTS_COUNT;
+-	for (i = 0; i < num_fx; i++) {
+-		on = (unsigned int)ca0132_effects[i].reqs[0];
+-		spec->effects_switch[i] = on ? 1 : 0;
+-	}
++	for (i = 0; i < num_fx; i++)
++		spec->effects_switch[i] = 0;
+ 	/*
+ 	 * Sets defaults for the effect slider controls, only for alternative
+ 	 * ca0132 codecs. Also sets x-bass crossover frequency to 80hz.
+-- 
+2.43.0
+

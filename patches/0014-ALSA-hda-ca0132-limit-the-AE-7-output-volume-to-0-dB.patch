@@ -1,0 +1,75 @@
+From ff1f6e7c14868b3eff639883f813f8b438774985 Mon Sep 17 00:00:00 2001
+From: Yury Ilyanok <yury.ilyanok@gmail.com>
+Date: Sun, 27 Sep 2026 20:07:22 -0400
+Subject: [PATCH 14/22] ALSA: hda/ca0132: limit the AE-7 output volume to 0 dB
+
+The front DAC's amplifier caps offer 99 steps with 0 dB at step 90; the
+steps above are +1 to +9 dB of gain that the DSP applies. With the AE-7
+in Direct Mode the DSP is bypassed and the volume is applied by the
+DAC's attenuator, which cannot boost, so the top of the advertised range
+did nothing. User space (PipeWire, for one) exposes it as the upper
+quarter of its volume slider.
+
+The volume controls and the vmaster take their range from these caps
+when they are created, so changing them with Direct Mode is not
+practical. Override the caps on the AE-7 so 0 dB is the maximum in both
+modes, after the widget caps are refreshed at init.
+
+Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Woj4ae6LQ1dsYS3VESWMhw
+---
+ sound/hda/codecs/ca0132.c | 24 +++++++++++++++++++++---
+ 1 file changed, 21 insertions(+), 3 deletions(-)
+
+diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
+index d72cdc0..92556b6 100644
+--- a/sound/hda/codecs/ca0132.c
++++ b/sound/hda/codecs/ca0132.c
+@@ -5753,9 +5753,8 @@ static void ae7_dac_volume_set(struct hda_codec *codec, int ch,
+ 
+ 	/*
+ 	 * In Direct Mode the DSP, and with it the speaker volume, is
+-	 * bypassed. Apply the speaker volume (1 dB steps, 90 = 0 dB) and
+-	 * mute here instead. Gain above 0 dB cannot be reproduced by an
+-	 * attenuator and is ignored.
++	 * bypassed. Apply the speaker volume (1 dB steps, 90 = 0 dB, the
++	 * maximum, see ae7_limit_dac_volume()) and mute here instead.
+ 	 */
+ 	if (spec->ae7_direct && att != 0xff) {
+ 		vol = ch ? spec->vnode_rvol[VNID_SPK - VNODE_START_NID] :
+@@ -8089,6 +8088,23 @@ static void ca0132_init_analog_mic2(struct hda_codec *codec)
+ 	chipio_8051_write_exram_no_mutex(codec, 0x192d, 0x00);
+ }
+ 
++/*
++ * On the AE-7 the DAC volume steps above 0 dB are gain applied by the DSP,
++ * which Direct Mode bypasses, and the DAC's attenuator cannot boost. Make
++ * 0 dB the maximum in both modes so the advertised range always works.
++ */
++static void ae7_limit_dac_volume(struct hda_codec *codec)
++{
++	struct ca0132_spec *spec = codec->spec;
++	unsigned int caps, ofs;
++
++	caps = query_amp_caps(codec, spec->dacs[0], HDA_OUTPUT);
++	ofs = (caps & AC_AMPCAP_OFFSET) >> AC_AMPCAP_OFFSET_SHIFT;
++	caps &= ~AC_AMPCAP_NUM_STEPS;
++	caps |= ofs << AC_AMPCAP_NUM_STEPS_SHIFT;
++	snd_hda_override_amp_caps(codec, spec->dacs[0], HDA_OUTPUT, caps);
++}
++
+ static void ca0132_refresh_widget_caps(struct hda_codec *codec)
+ {
+ 	struct ca0132_spec *spec = codec->spec;
+@@ -8099,6 +8115,8 @@ static void ca0132_refresh_widget_caps(struct hda_codec *codec)
+ 
+ 	for (i = 0; i < spec->multiout.num_dacs; i++)
+ 		refresh_amp_caps(codec, spec->dacs[i], HDA_OUTPUT);
++	if (ca0132_quirk(spec) == QUIRK_AE7)
++		ae7_limit_dac_volume(codec);
+ 
+ 	for (i = 0; i < spec->num_outputs; i++)
+ 		refresh_amp_caps(codec, spec->out_pins[i], HDA_OUTPUT);
+-- 
+2.43.0
+

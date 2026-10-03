@@ -1,0 +1,227 @@
+From a29a6bc526c70e021fbe748e23fcfea32952a809 Mon Sep 17 00:00:00 2001
+From: Yury Ilyanok <yury.ilyanok@gmail.com>
+Date: Sun, 27 Sep 2026 14:42:28 -0400
+Subject: [PATCH 11/22] ALSA: hda/ca0132: send the current effect settings when
+ setting up the DSP
+
+After the DSP is loaded (at probe and on every resume), the setup code
+sends each effect's on/off state and parameters from the defaults in
+ca0132_effects[] rather than the driver's current settings. The mixer
+then no longer matches what the DSP does:
+
+- the on/off defaults the driver reports come from a different source
+  (see ca0132_init_chip()), e.g. Surround is reported off but enabled
+  in the DSP, Dialog Plus the other way round;
+- restoring a saved switch that matches the reported value sends
+  nothing, so the mismatch stays;
+- after a resume the effect levels and X-Bass crossover return to their
+  defaults in the DSP while the mixer keeps showing the user's values.
+
+Add ca0132_setup_effects(), used by all setup paths, which sends the
+current on/off states and, with the alternative controls, the current
+effect levels and X-Bass crossover.
+
+Also make the effect level and crossover sliders return 1 when their
+value changes, so change notifications reach other mixers.
+
+Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Woj4ae6LQ1dsYS3VESWMhw
+---
+ sound/hda/codecs/ca0132.c | 99 +++++++++++++++++----------------------
+ 1 file changed, 43 insertions(+), 56 deletions(-)
+
+diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
+index 6913f42..d859427 100644
+--- a/sound/hda/codecs/ca0132.c
++++ b/sound/hda/codecs/ca0132.c
+@@ -5928,7 +5928,7 @@ static int ca0132_alt_xbass_xover_slider_put(struct snd_kcontrol *kcontrol,
+ 	else
+ 		ca0132_alt_slider_ctl_set(codec, nid, float_xbass_xover_lookup, idx);
+ 
+-	return 0;
++	return 1;
+ }
+ 
+ static int ca0132_alt_effect_slider_put(struct snd_kcontrol *kcontrol,
+@@ -5950,7 +5950,7 @@ static int ca0132_alt_effect_slider_put(struct snd_kcontrol *kcontrol,
+ 	idx = *valp;
+ 	ca0132_alt_slider_ctl_set(codec, nid, float_zero_to_one_lookup, idx);
+ 
+-	return 0;
++	return 1;
+ }
+ 
+ 
+@@ -8586,28 +8586,55 @@ static void ae7_post_dsp_asi_setup(struct hda_codec *codec)
+ }
+ 
+ /*
+- * Setup default parameters for DSP
++ * Send the effect settings to the DSP after it has been (re)loaded: the
++ * current on/off states and, with the alternative controls, the current
++ * effect levels and X-Bass crossover. Other parameters use the defaults
++ * from ca0132_effects[].
+  */
+-static void ca0132_setup_defaults(struct hda_codec *codec)
++static void ca0132_setup_effects(struct hda_codec *codec)
+ {
+ 	struct ca0132_spec *spec = codec->spec;
+-	unsigned int tmp;
+-	int num_fx;
+-	int idx, i;
+-
+-	if (spec->dsp_state != DSP_DOWNLOADED)
+-		return;
++	unsigned int val;
++	int num_fx, idx, i;
+ 
+ 	/* out, in effects + voicefx */
+ 	num_fx = OUT_EFFECTS_COUNT + IN_EFFECTS_COUNT + 1;
+ 	for (idx = 0; idx < num_fx; idx++) {
+ 		for (i = 0; i <= ca0132_effects[idx].params; i++) {
++			val = ca0132_effects[idx].def_vals[i];
++			if (i == 0 && idx < OUT_EFFECTS_COUNT + IN_EFFECTS_COUNT)
++				val = spec->effects_switch[idx] ?
++					FLOAT_ONE : FLOAT_ZERO;
+ 			dspio_set_uint_param(codec, ca0132_effects[idx].mid,
+-					     ca0132_effects[idx].reqs[i],
+-					     ca0132_effects[idx].def_vals[i]);
++					     ca0132_effects[idx].reqs[i], val);
+ 		}
+ 	}
+ 
++	if (!ca0132_use_alt_controls(spec))
++		return;
++
++	for (i = 0; i < EFFECT_LEVEL_SLIDERS; i++)
++		ca0132_alt_slider_ctl_set(codec, EFFECT_START_NID + i,
++					  float_zero_to_one_lookup,
++					  spec->fx_ctl_val[i]);
++	ca0132_alt_slider_ctl_set(codec, XBASS_XOVER, float_xbass_xover_lookup,
++				  spec->xbass_xover_freq);
++}
++
++/*
++ * Setup default parameters for DSP
++ */
++static void ca0132_setup_defaults(struct hda_codec *codec)
++{
++	struct ca0132_spec *spec = codec->spec;
++	unsigned int tmp;
++
++	if (spec->dsp_state != DSP_DOWNLOADED)
++		return;
++
++	/* out, in effects + voicefx */
++	ca0132_setup_effects(codec);
++
+ 	/*remove DSP headroom*/
+ 	tmp = FLOAT_ZERO;
+ 	dspio_set_uint_param(codec, 0x96, 0x3C, tmp);
+@@ -8637,8 +8664,6 @@ static void r3d_setup_defaults(struct hda_codec *codec)
+ {
+ 	struct ca0132_spec *spec = codec->spec;
+ 	unsigned int tmp;
+-	int num_fx;
+-	int idx, i;
+ 
+ 	if (spec->dsp_state != DSP_DOWNLOADED)
+ 		return;
+@@ -8668,15 +8693,7 @@ static void r3d_setup_defaults(struct hda_codec *codec)
+ 	}
+ 
+ 	/* Setup effect defaults */
+-	num_fx = OUT_EFFECTS_COUNT + IN_EFFECTS_COUNT + 1;
+-	for (idx = 0; idx < num_fx; idx++) {
+-		for (i = 0; i <= ca0132_effects[idx].params; i++) {
+-			dspio_set_uint_param(codec,
+-					ca0132_effects[idx].mid,
+-					ca0132_effects[idx].reqs[i],
+-					ca0132_effects[idx].def_vals[i]);
+-		}
+-	}
++	ca0132_setup_effects(codec);
+ }
+ 
+ /*
+@@ -8687,8 +8704,6 @@ static void sbz_setup_defaults(struct hda_codec *codec)
+ {
+ 	struct ca0132_spec *spec = codec->spec;
+ 	unsigned int tmp;
+-	int num_fx;
+-	int idx, i;
+ 
+ 	if (spec->dsp_state != DSP_DOWNLOADED)
+ 		return;
+@@ -8721,15 +8736,7 @@ static void sbz_setup_defaults(struct hda_codec *codec)
+ 	ca0132_alt_dsp_initial_mic_setup(codec);
+ 
+ 	/* out, in effects + voicefx */
+-	num_fx = OUT_EFFECTS_COUNT + IN_EFFECTS_COUNT + 1;
+-	for (idx = 0; idx < num_fx; idx++) {
+-		for (i = 0; i <= ca0132_effects[idx].params; i++) {
+-			dspio_set_uint_param(codec,
+-					ca0132_effects[idx].mid,
+-					ca0132_effects[idx].reqs[i],
+-					ca0132_effects[idx].def_vals[i]);
+-		}
+-	}
++	ca0132_setup_effects(codec);
+ 
+ 	ca0132_alt_init_speaker_tuning(codec);
+ }
+@@ -8741,8 +8748,6 @@ static void ae5_setup_defaults(struct hda_codec *codec)
+ {
+ 	struct ca0132_spec *spec = codec->spec;
+ 	unsigned int tmp;
+-	int num_fx;
+-	int idx, i;
+ 
+ 	if (spec->dsp_state != DSP_DOWNLOADED)
+ 		return;
+@@ -8786,15 +8791,7 @@ static void ae5_setup_defaults(struct hda_codec *codec)
+ 	ae5_post_dsp_startup_data(codec);
+ 
+ 	/* out, in effects + voicefx */
+-	num_fx = OUT_EFFECTS_COUNT + IN_EFFECTS_COUNT + 1;
+-	for (idx = 0; idx < num_fx; idx++) {
+-		for (i = 0; i <= ca0132_effects[idx].params; i++) {
+-			dspio_set_uint_param(codec,
+-					ca0132_effects[idx].mid,
+-					ca0132_effects[idx].reqs[i],
+-					ca0132_effects[idx].def_vals[i]);
+-		}
+-	}
++	ca0132_setup_effects(codec);
+ 
+ 	ca0132_alt_init_speaker_tuning(codec);
+ }
+@@ -8806,8 +8803,6 @@ static void ae7_setup_defaults(struct hda_codec *codec)
+ {
+ 	struct ca0132_spec *spec = codec->spec;
+ 	unsigned int tmp;
+-	int num_fx;
+-	int idx, i;
+ 
+ 	if (spec->dsp_state != DSP_DOWNLOADED)
+ 		return;
+@@ -8869,15 +8864,7 @@ static void ae7_setup_defaults(struct hda_codec *codec)
+ 	ca0113_mmio_command_set_type2(codec, 0x48, 0x07, 0x80);
+ 
+ 	/* out, in effects + voicefx */
+-	num_fx = OUT_EFFECTS_COUNT + IN_EFFECTS_COUNT + 1;
+-	for (idx = 0; idx < num_fx; idx++) {
+-		for (i = 0; i <= ca0132_effects[idx].params; i++) {
+-			dspio_set_uint_param(codec,
+-					ca0132_effects[idx].mid,
+-					ca0132_effects[idx].reqs[i],
+-					ca0132_effects[idx].def_vals[i]);
+-		}
+-	}
++	ca0132_setup_effects(codec);
+ 
+ 	ca0132_alt_init_speaker_tuning(codec);
+ }
+-- 
+2.43.0
+

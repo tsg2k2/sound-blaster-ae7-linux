@@ -1,0 +1,56 @@
+From aa1c4d4934f99a0885c62e8705b3a5b5ca05c841 Mon Sep 17 00:00:00 2001
+From: Yury Ilyanok <yury.ilyanok@gmail.com>
+Date: Thu, 24 Sep 2026 11:45:15 -0400
+Subject: [PATCH 04/22] ALSA: hda/ca0132: document the AE-7 ASI stream and
+ region2 commands
+
+Replace the speculation about an AE-7 stream "left out" of the ASI setup:
+the path runs without a host capture stream on node 0x09, so none is
+needed.
+
+Also note that the region2 group/target/value commands are register
+writes to devices behind the CA0113, and which AE-7 DAC registers they
+address.
+
+No functional change.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Woj4ae6LQ1dsYS3VESWMhw
+---
+ sound/hda/codecs/ca0132.c | 13 +++++++------
+ 1 file changed, 7 insertions(+), 6 deletions(-)
+
+diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
+index 677765f..22d5ad8 100644
+--- a/sound/hda/codecs/ca0132.c
++++ b/sound/hda/codecs/ca0132.c
+@@ -3669,6 +3669,11 @@ static void ca0113_mmio_gpio_set(struct hda_codec *codec, unsigned int gpio_pin,
+  * the card to get locked up until the memory was read. These commands
+  * seem to work with three distinct values that I've taken to calling group,
+  * target-id, and value.
++ *
++ * These are register writes to devices on a serial bus behind the CA0113:
++ * group is the device address, target the register and value the data. On
++ * the AE-7, group 0x48 is the DAC: target 0x07 holds the filter selection
++ * and targets 0x0f/0x10 the left/right volume.
+  */
+ static void ca0113_mmio_command_set(struct hda_codec *codec, unsigned int group,
+ 		unsigned int target, unsigned int value)
+@@ -8159,12 +8164,8 @@ static void ae7_post_dsp_asi_setup_ports(struct hda_codec *codec)
+ 	chipio_write_no_mutex(codec, 0x18b038, 0x00000088);
+ 
+ 	/*
+-	 * Now, at this point on Windows, an actual stream is setup and
+-	 * seemingly sends data to the HDA node 0x09, which is the digital
+-	 * audio input node. This is left out here, because obviously I don't
+-	 * know what data is being sent. Interestingly, the AE-5 seems to go
+-	 * through the motions of getting here and never actually takes this
+-	 * step, but the AE-7 does.
++	 * This path keeps running without a host capture stream on HDA node
++	 * 0x09, so none is started here.
+ 	 */
+ 
+ 	ca0113_mmio_gpio_set(codec, 0, 1);
+-- 
+2.43.0
+

@@ -1,0 +1,594 @@
+From 5967e484172f460402de1dcd4d6c2dd5d7239a56 Mon Sep 17 00:00:00 2001
+From: Yury Ilyanok <yury.ilyanok@gmail.com>
+Date: Sun, 27 Sep 2026 15:06:42 -0400
+Subject: [PATCH 13/22] ALSA: hda/ca0132: add an AE-7 Direct Mode for
+ bit-perfect playback up to 192 kHz
+
+On the AE-7 all playback goes through the DSP, whose output feeds the
+DAC's serial link at a fixed 96 kHz, so every stream is converted and
+nothing above 96 kHz is possible.
+
+The chip can bypass the DSP: the playback stream (stream 5, from
+connection point 0x43) can be routed straight to the DAC link, with the
+link, a second PLL for the 44.1 kHz family, the link slot assignment and
+the DAC input mode programmed for the stream's rate. The DSP keeps
+getting a 96 kHz copy of the stream (stream 0x14).
+
+Add "AE-7: Direct Mode Playback Switch" (default off) that does this:
+- with it on, playback accepts 44.1, 48, 88.2, 96 and 192 kHz stereo,
+  and each stream is routed and clocked when it is prepared;
+- the DSP speaker volume and mute have no effect without the DSP, so
+  in Direct Mode they are applied to the DAC attenuation instead (on
+  top of "AE-7: DAC Playback Volume");
+- turning it off restores the DSP routing and the 96 kHz clocks, and
+  it cannot be changed while a stream is running.
+
+384 kHz would need two stereo frames sent as one 4-channel 192 kHz
+frame; the HDA core has no 384 kHz stream format, so it is not
+supported.
+
+The chip's 8051 counts stream enables: every stream control write of 1
+increments the stream's count (exram 0x734 + 10 * stream) and every 0
+decrements it, and the stream runs while the count is not zero; the
+count survives a driver reload. Only enable a stream whose count is
+zero, turn a stream off by bringing its count back to zero, and clear a
+leftover copy stream (0x14) when the DSP is set up. Otherwise the copy
+stream keeps writing a second copy of the playback into the DSP's inputs
+after Direct Mode is switched off.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Woj4ae6LQ1dsYS3VESWMhw
+---
+ sound/hda/codecs/ca0132.c | 422 +++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 418 insertions(+), 4 deletions(-)
+
+diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
+index 81306ad..d72cdc0 100644
+--- a/sound/hda/codecs/ca0132.c
++++ b/sound/hda/codecs/ca0132.c
+@@ -154,6 +154,7 @@ enum {
+ 	BASS_REDIRECTION_XOVER,
+ 	AE7_LED_SWITCH,
+ 	AE7_DAC_VOLUME,
++	AE7_DIRECT_SWITCH,
+ #define EFFECTS_COUNT  (EFFECT_END_NID - EFFECT_START_NID)
+ };
+ 
+@@ -1163,6 +1164,10 @@ struct ca0132_spec {
+ 	/* AE-7 Control Values */
+ 	unsigned char ae7_led_on;
+ 	unsigned char ae7_dac_vol[2];
++	/* Direct Mode: playback bypasses the DSP, see ae7_direct_set() */
++	unsigned char ae7_direct;
++	unsigned char ae7_direct_streaming;
++	unsigned int ae7_direct_rate;
+ 	/* Speaker calibration, see CALIB_CHANNELS */
+ 	int calib_level[CALIB_CHANNELS];
+ 	unsigned int calib_delay_us[CALIB_CHANNELS];
+@@ -3919,6 +3924,42 @@ static void r3di_gpio_dsp_status_set(struct hda_codec *codec,
+ /*
+  * PCM callbacks
+  */
++static void ae7_direct_set_routing(struct hda_codec *codec, bool direct);
++static void ae7_direct_start(struct hda_codec *codec, unsigned int rate,
++			     unsigned int channels);
++static void ae7_direct_stop(struct hda_codec *codec);
++
++/* Sample rates the AE-7 Direct Mode supports. */
++static const unsigned int ae7_direct_rates[] = {
++	44100, 48000, 88200, 96000, 192000
++};
++
++static const struct snd_pcm_hw_constraint_list ae7_direct_rate_list = {
++	.count = ARRAY_SIZE(ae7_direct_rates),
++	.list = ae7_direct_rates,
++};
++
++static int ca0132_playback_pcm_open(struct hda_pcm_stream *hinfo,
++				    struct hda_codec *codec,
++				    struct snd_pcm_substream *substream)
++{
++	struct ca0132_spec *spec = codec->spec;
++	struct snd_pcm_runtime *runtime = substream->runtime;
++
++	if (ca0132_quirk(spec) != QUIRK_AE7)
++		return 0;
++
++	/* Rates above 96 kHz only work without the DSP. */
++	if (!spec->ae7_direct)
++		return snd_pcm_hw_constraint_minmax(runtime,
++				SNDRV_PCM_HW_PARAM_RATE, 0, 96000);
++
++	snd_pcm_hw_constraint_minmax(runtime, SNDRV_PCM_HW_PARAM_CHANNELS,
++				     2, 2);
++	return snd_pcm_hw_constraint_list(runtime, 0, SNDRV_PCM_HW_PARAM_RATE,
++					  &ae7_direct_rate_list);
++}
++
+ static int ca0132_playback_pcm_prepare(struct hda_pcm_stream *hinfo,
+ 			struct hda_codec *codec,
+ 			unsigned int stream_tag,
+@@ -3929,6 +3970,10 @@ static int ca0132_playback_pcm_prepare(struct hda_pcm_stream *hinfo,
+ 
+ 	snd_hda_codec_setup_stream(codec, spec->dacs[0], stream_tag, 0, format);
+ 
++	if (spec->ae7_direct)
++		ae7_direct_start(codec, substream->runtime->rate,
++				 substream->runtime->channels);
++
+ 	return 0;
+ }
+ 
+@@ -3943,11 +3988,15 @@ static int ca0132_playback_pcm_cleanup(struct hda_pcm_stream *hinfo,
+ 
+ 	/*If Playback effects are on, allow stream some time to flush
+ 	 *effects tail*/
+-	if (spec->effects_switch[PLAY_ENHANCEMENT - EFFECT_START_NID])
++	if (spec->effects_switch[PLAY_ENHANCEMENT - EFFECT_START_NID] &&
++	    !spec->ae7_direct_streaming)
+ 		msleep(50);
+ 
+ 	snd_hda_codec_cleanup_stream(codec, spec->dacs[0]);
+ 
++	if (spec->ae7_direct_streaming)
++		ae7_direct_stop(codec);
++
+ 	return 0;
+ }
+ 
+@@ -3959,7 +4008,7 @@ static unsigned int ca0132_playback_pcm_delay(struct hda_pcm_stream *info,
+ 	unsigned int latency = DSP_PLAYBACK_INIT_LATENCY;
+ 	struct snd_pcm_runtime *runtime = substream->runtime;
+ 
+-	if (spec->dsp_state != DSP_DOWNLOADED)
++	if (spec->dsp_state != DSP_DOWNLOADED || spec->ae7_direct_streaming)
+ 		return 0;
+ 
+ 	/* Add latency if playback enhancement and either effect is enabled. */
+@@ -5698,11 +5747,39 @@ static void ae7_led_set(struct hda_codec *codec, long val)
+ static void ae7_dac_volume_set(struct hda_codec *codec, int ch,
+ 			       unsigned int val)
+ {
++	struct ca0132_spec *spec = codec->spec;
+ 	unsigned int att = val ? AE7_DAC_VOL_MAX - val : 0xff;
++	unsigned int vol, on;
++
++	/*
++	 * In Direct Mode the DSP, and with it the speaker volume, is
++	 * bypassed. Apply the speaker volume (1 dB steps, 90 = 0 dB) and
++	 * mute here instead. Gain above 0 dB cannot be reproduced by an
++	 * attenuator and is ignored.
++	 */
++	if (spec->ae7_direct && att != 0xff) {
++		vol = ch ? spec->vnode_rvol[VNID_SPK - VNODE_START_NID] :
++			   spec->vnode_lvol[VNID_SPK - VNODE_START_NID];
++		on = ch ? spec->vnode_rswitch[VNID_SPK - VNODE_START_NID] :
++			  spec->vnode_lswitch[VNID_SPK - VNODE_START_NID];
++		if (!on)
++			att = 0xff;
++		else if (vol < 90)
++			att = min(att + (90 - vol) * 2, 0xffU);
++	}
+ 
+ 	ca0113_mmio_command_set(codec, 0x48, 0x0f + ch, att);
+ }
+ 
++static void ae7_dac_volume_update(struct hda_codec *codec)
++{
++	struct ca0132_spec *spec = codec->spec;
++
++	guard(mutex)(&spec->chipio_mutex);
++	ae7_dac_volume_set(codec, 0, spec->ae7_dac_vol[0]);
++	ae7_dac_volume_set(codec, 1, spec->ae7_dac_vol[1]);
++}
++
+ /*
+  * Manual output selection (HP/Speaker Playback Switch or alt Output Select)
+  * is meaningful only when HP/Speaker auto-detect is disabled, since the
+@@ -6534,6 +6611,8 @@ static int ca0132_switch_put(struct snd_kcontrol *kcontrol,
+ 			spec->vnode_rswitch[nid - VNODE_START_NID] = *valp;
+ 			valp++;
+ 		}
++		if (nid == VNID_SPK && spec->ae7_direct)
++			ae7_dac_volume_update(codec);
+ 		return ca0132_vnode_switch_set(kcontrol, ucontrol);
+ 	}
+ 
+@@ -6643,6 +6722,9 @@ static void ca0132_alt_dsp_volume_put(struct hda_codec *codec, hda_nid_t nid)
+ 	dspio_set_uint_param(codec,
+ 		ca0132_alt_vol_ctls[dsp_dir].mid,
+ 		ca0132_alt_vol_ctls[dsp_dir].reqs[2], FLOAT_ZERO);
++
++	if (nid == VNID_SPK && spec->ae7_direct)
++		ae7_dac_volume_update(codec);
+ }
+ 
+ static int ca0132_volume_info(struct snd_kcontrol *kcontrol,
+@@ -7148,6 +7230,44 @@ static int ae7_dac_volume_put(struct snd_kcontrol *kcontrol,
+ 	return changed;
+ }
+ 
++static int ae7_direct_set(struct hda_codec *codec, bool on);
++
++static int ae7_direct_switch_get(struct snd_kcontrol *kcontrol,
++				 struct snd_ctl_elem_value *ucontrol)
++{
++	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
++	struct ca0132_spec *spec = codec->spec;
++
++	ucontrol->value.integer.value[0] = spec->ae7_direct;
++	return 0;
++}
++
++static int ae7_direct_switch_put(struct snd_kcontrol *kcontrol,
++				 struct snd_ctl_elem_value *ucontrol)
++{
++	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
++
++	if (ucontrol->value.integer.value[0] > 1)
++		return -EINVAL;
++
++	CLASS(snd_hda_power, pm)(codec);
++	return ae7_direct_set(codec, ucontrol->value.integer.value[0]);
++}
++
++static int ae7_add_direct_switch(struct hda_codec *codec)
++{
++	struct snd_kcontrol_new knew = {
++		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
++		.name = "AE-7: Direct Mode Playback Switch",
++		.info = snd_ctl_boolean_mono_info,
++		.get = ae7_direct_switch_get,
++		.put = ae7_direct_switch_put,
++	};
++
++	return snd_hda_ctl_add(codec, AE7_DIRECT_SWITCH,
++			       snd_ctl_new1(&knew, codec));
++}
++
+ static int ae7_add_dac_volume(struct hda_codec *codec)
+ {
+ 	struct snd_kcontrol_new knew = {
+@@ -7608,6 +7728,9 @@ static int ca0132_build_controls(struct hda_codec *codec)
+ 			err = ae7_add_dac_volume(codec);
+ 			if (err < 0)
+ 				return err;
++			err = ae7_add_direct_switch(codec);
++			if (err < 0)
++				return err;
+ 		}
+ 		break;
+ 	case QUIRK_ZXR:
+@@ -7679,6 +7802,7 @@ static const struct hda_pcm_stream ca0132_pcm_analog_playback = {
+ 	.channels_min = 2,
+ 	.channels_max = 6,
+ 	.ops = {
++		.open = ca0132_playback_pcm_open,
+ 		.prepare = ca0132_playback_pcm_prepare,
+ 		.cleanup = ca0132_playback_pcm_cleanup,
+ 		.get_delay = ca0132_playback_pcm_delay,
+@@ -7731,6 +7855,14 @@ static int ca0132_build_pcms(struct hda_codec *codec)
+ 	info->stream[SNDRV_PCM_STREAM_PLAYBACK].nid = spec->dacs[0];
+ 	info->stream[SNDRV_PCM_STREAM_PLAYBACK].channels_max =
+ 		spec->multiout.max_channels;
++	if (ca0132_quirk(spec) == QUIRK_AE7) {
++		struct hda_pcm_stream *pb = &info->stream[SNDRV_PCM_STREAM_PLAYBACK];
++
++		/* 192 kHz is only allowed in Direct Mode, see the open op. */
++		snd_hda_query_supported_pcm(codec, pb->nid, &pb->rates,
++					    &pb->formats, NULL, &pb->maxbps);
++		pb->rates |= SNDRV_PCM_RATE_192000;
++	}
+ 	info->stream[SNDRV_PCM_STREAM_CAPTURE] = ca0132_pcm_analog_capture;
+ 	info->stream[SNDRV_PCM_STREAM_CAPTURE].substreams = 1;
+ 	info->stream[SNDRV_PCM_STREAM_CAPTURE].nid = spec->adcs[0];
+@@ -8585,6 +8717,280 @@ static void ae7_post_dsp_asi_setup(struct hda_codec *codec)
+ 	ae7_post_dsp_asi_setup_ports(codec);
+ }
+ 
++/*
++ * AE-7 Direct Mode. Normally playback goes through the DSP, whose output
++ * (stream 0x18) feeds the DAC's serial link (connection point 0xd0) at a
++ * fixed 96 kHz. In Direct Mode the playback stream (stream 5, from
++ * connection point 0x43) is routed to the DAC link directly, and the link
++ * and DAC are clocked at the stream's own rate: 44.1, 48, 88.2, 96 or
++ * 192 kHz. The DSP still gets a 96 kHz copy through stream 0x14.
++ */
++static unsigned int ae7_pll_pmu_read_no_mutex(struct hda_codec *codec,
++					      unsigned int addr)
++{
++	chipio_8051_set_address(codec, addr);
++	return snd_hda_codec_read(codec, WIDGET_CHIP_CTRL, 0,
++				  VENDOR_CHIPIO_PLL_PMU_READ, 0) & 0xff;
++}
++
++static unsigned int ae7_chipio_read_no_mutex(struct hda_codec *codec,
++					     unsigned int addr)
++{
++	unsigned int data = 0;
++
++	if (chipio_write_address(codec, addr) < 0)
++		return 0;
++	chipio_read_data(codec, &data);
++	return data;
++}
++
++static unsigned int ae7_exram_read_no_mutex(struct hda_codec *codec,
++					    unsigned int addr)
++{
++	unsigned int data;
++
++	chipio_8051_set_address(codec, addr);
++	data = chipio_8051_get_data(codec);
++	return data & 0xff;
++}
++
++static int ae7_direct_rate_id(unsigned int rate)
++{
++	switch (rate) {
++	case 44100:
++		return SR_44_100;
++	case 48000:
++		return SR_48_000;
++	case 88200:
++		return SR_88_200;
++	case 192000:
++		return SR_192_000;
++	default:
++		return SR_96_000;
++	}
++}
++
++/* DAC serial link clock for the 48 kHz rate family. */
++static void ae7_direct_link_clock_no_mutex(struct hda_codec *codec,
++					   unsigned int rate)
++{
++	unsigned int div, cfg;
++
++	switch (rate) {
++	case 44100:
++	case 48000:
++		div = 0x0001f100;
++		cfg = 0x00008005;
++		break;
++	case 176400:
++	case 192000:
++		div = 0x0001f102;
++		cfg = 0x00022003;
++		break;
++	default:
++		div = 0x0001f101;
++		cfg = 0x00014004;
++		break;
++	}
++
++	chipio_set_control_param_no_mutex(codec, CONTROL_PARAM_ASI, 4);
++	chipio_8051_write_pll_pmu_no_mutex(codec, 0x43, 0xc7);
++	snd_hda_codec_write(codec, WIDGET_CHIP_CTRL, 0, 0x725, 0x81);
++	chipio_write_no_mutex(codec, 0x189000, div);
++	chipio_write_no_mutex(codec, 0x189004, div);
++	chipio_write_no_mutex(codec, 0x189024, cfg);
++	chipio_write_no_mutex(codec, 0x189028, 0x0002000f);
++}
++
++/* Second PLL, used for the 44.1 kHz rate family. */
++static const struct ae7_direct_pll_cfg {
++	unsigned int rate;
++	unsigned int step;
++	unsigned int cfg;
++	unsigned int div;
++} ae7_direct_pll_cfgs[] = {
++	{  44100, 0, 0x00101204, 0xfb },
++	{  48000, 0, 0x02101204, 0xdb },
++	{  88200, 1, 0x08101204, 0x7b },
++	{  96000, 1, 0x0a101204, 0x5b },
++	{ 176400, 2, 0x0c101204, 0x3b },
++	{ 192000, 2, 0x0e101204, 0x1b },
++};
++
++static void ae7_direct_pll_no_mutex(struct hda_codec *codec,
++				    unsigned int rate)
++{
++	const struct ae7_direct_pll_cfg *pll = &ae7_direct_pll_cfgs[1];
++	bool fam44 = !(rate % 44100);
++	unsigned int i, reg;
++
++	for (i = 0; i < ARRAY_SIZE(ae7_direct_pll_cfgs); i++)
++		if (ae7_direct_pll_cfgs[i].rate == rate)
++			pll = &ae7_direct_pll_cfgs[i];
++
++	snd_hda_codec_write(codec, WIDGET_CHIP_CTRL, 0, 0x725, 0x80);
++	chipio_write_no_mutex(codec, 0x18a020, 0x2);
++	chipio_8051_write_pll_pmu_no_mutex(codec, 0x01, 0x17);
++	chipio_8051_write_pll_pmu_no_mutex(codec, 0x43, 0x06);
++	reg = ae7_pll_pmu_read_no_mutex(codec, 0x04);
++	reg = fam44 ? reg | 0x80 : reg & 0x7f;
++	chipio_8051_write_pll_pmu_no_mutex(codec, 0x04, reg);
++	chipio_write_no_mutex(codec, 0x18a020, (pll->step << 6) | 0x2);
++	chipio_write_no_mutex(codec, 0x18a024, pll->cfg);
++	chipio_write_no_mutex(codec, 0x18a028, pll->div);
++	chipio_write_no_mutex(codec, 0x18a020, (pll->step << 6) | 0x3);
++}
++
++/* Assign the DAC link slots for the stream's rate and channel count. */
++static void ae7_direct_slot_remap_no_mutex(struct hda_codec *codec,
++					   unsigned int rate,
++					   unsigned int channels)
++{
++	unsigned int slots = rate / 48000 * channels;
++	unsigned int idx, i, addr, val;
++
++	idx = ae7_exram_read_no_mutex(codec, 0x157d);
++	for (i = 0; i < slots && idx != 0xff; i++) {
++		addr = 0x190000 + idx * 4;
++		val = ae7_chipio_read_no_mutex(codec, addr);
++		val = (val & 0xfffd00ff) | ((0x40 + i) << 8);
++		chipio_write_no_mutex(codec, addr, val);
++		idx = ae7_exram_read_no_mutex(codec, 0x1478 + idx);
++	}
++	chipio_write_no_mutex(codec, 0x19042c, 1);
++}
++
++/*
++ * The 8051 counts stream enables: every CONTROL_PARAM_STREAM_CONTROL 1
++ * increments the count at exram 0x734 + 10 * stream and every 0
++ * decrements it, and the stream runs while the count is not zero. Only
++ * enable a stream that is off, and turn one off by bringing the count back
++ * to zero. The count survives a driver reload.
++ */
++static unsigned int ae7_stream_count_no_mutex(struct hda_codec *codec,
++					      unsigned int stream)
++{
++	return ae7_exram_read_no_mutex(codec, 0x734 + 10 * stream);
++}
++
++static void ae7_stream_on_no_mutex(struct hda_codec *codec,
++				   unsigned int stream)
++{
++	if (!ae7_stream_count_no_mutex(codec, stream))
++		chipio_set_stream_control(codec, stream, 1);
++}
++
++static void ae7_stream_off_no_mutex(struct hda_codec *codec,
++				    unsigned int stream)
++{
++	unsigned int count = ae7_stream_count_no_mutex(codec, stream);
++
++	while (count--)
++		chipio_set_stream_control(codec, stream, 0);
++}
++
++static void ae7_direct_set_routing(struct hda_codec *codec, bool direct)
++{
++	struct ca0132_spec *spec = codec->spec;
++
++	if (direct) {
++		scoped_guard(mutex, &spec->chipio_mutex)
++			ae7_stream_off_no_mutex(codec, 0x18);
++		return;
++	}
++
++	scoped_guard(mutex, &spec->chipio_mutex) {
++		ae7_stream_off_no_mutex(codec, 0x05);
++		chipio_set_stream_source_dest(codec, 0x05, 0x43, 0x00);
++		chipio_set_stream_channels(codec, 0x05, 2);
++		ae7_stream_on_no_mutex(codec, 0x05);
++		chipio_set_stream_source_dest(codec, 0x18, 0x09, 0xd0);
++		chipio_set_conn_rate_no_mutex(codec, 0xd0, SR_96_000);
++		chipio_set_stream_channels(codec, 0x18, 6);
++		ae7_stream_on_no_mutex(codec, 0x18);
++		ae7_direct_link_clock_no_mutex(codec, 96000);
++		ca0113_mmio_command_set(codec, 0x48, 0x01, 0x80);
++		ca0113_mmio_command_set(codec, 0x48, 0x0a, 0x05);
++		ae7_post_dsp_pll_setup(codec);
++		chipio_set_control_param_no_mutex(codec, CONTROL_PARAM_ASI, 7);
++	}
++}
++
++static void ae7_direct_start(struct hda_codec *codec, unsigned int rate,
++			     unsigned int channels)
++{
++	struct ca0132_spec *spec = codec->spec;
++	bool fam44 = rate == 44100 || rate == 88200;
++	unsigned int dest = fam44 ? 0x91 : 0xd0;
++	bool new_rate = rate != spec->ae7_direct_rate;
++	unsigned int val;
++
++	scoped_guard(mutex, &spec->chipio_mutex) {
++		ae7_stream_off_no_mutex(codec, 0x18);
++		/*
++		 * The host stream stays enabled from the DSP setup on and
++		 * only takes a new destination when it is restarted.
++		 */
++		ae7_stream_off_no_mutex(codec, 0x05);
++		chipio_set_stream_source_dest(codec, 0x05, 0x43, dest);
++		chipio_set_stream_channels(codec, 0x05, channels);
++		chipio_set_conn_rate_no_mutex(codec, dest,
++					      ae7_direct_rate_id(rate));
++		ae7_stream_on_no_mutex(codec, 0x05);
++		chipio_set_stream_source_dest(codec, 0x14, 0x43, 0x00);
++		chipio_set_conn_rate_no_mutex(codec, 0x00, SR_96_000);
++		chipio_set_stream_channels(codec, 0x14, 2);
++		if (new_rate) {
++			if (fam44) {
++				ae7_direct_pll_no_mutex(codec, rate);
++				ca0113_mmio_command_set(codec, 0x48, 0x01, 0x81);
++				ca0113_mmio_command_set(codec, 0x48, 0x0b, 0x12);
++			} else {
++				ae7_direct_link_clock_no_mutex(codec, rate);
++				ca0113_mmio_command_set(codec, 0x48, 0x01, 0x80);
++			}
++			ca0113_mmio_command_set(codec, 0x48, 0x0a, 0x05);
++			spec->ae7_direct_rate = rate;
++		}
++
++		if (!fam44) {
++			ae7_direct_slot_remap_no_mutex(codec, rate, channels);
++		} else {
++			val = ae7_chipio_read_no_mutex(codec, 0x18a020);
++			chipio_write_no_mutex(codec, 0x18a020, val);
++		}
++		ae7_stream_on_no_mutex(codec, 0x14);
++		chipio_set_control_param_no_mutex(codec, CONTROL_PARAM_ASI, 7);
++	}
++	spec->ae7_direct_streaming = 1;
++}
++
++static void ae7_direct_stop(struct hda_codec *codec)
++{
++	struct ca0132_spec *spec = codec->spec;
++
++	scoped_guard(mutex, &spec->chipio_mutex)
++		ae7_stream_off_no_mutex(codec, 0x14);
++	spec->ae7_direct_streaming = 0;
++}
++
++static int ae7_direct_set(struct hda_codec *codec, bool on)
++{
++	struct ca0132_spec *spec = codec->spec;
++
++	if (spec->ae7_direct == on)
++		return 0;
++	/* The stream's rate and routing are set up when it is prepared. */
++	if (spec->ae7_direct_streaming)
++		return -EBUSY;
++
++	spec->ae7_direct = on;
++	spec->ae7_direct_rate = 0;
++	ae7_direct_set_routing(codec, on);
++	ae7_dac_volume_update(codec);
++	return 1;
++}
++
+ /*
+  * Send the effect settings to the DSP after it has been (re)loaded: the
+  * current on/off states and, with the alternative controls, the current
+@@ -8807,6 +9213,10 @@ static void ae7_setup_defaults(struct hda_codec *codec)
+ 	if (spec->dsp_state != DSP_DOWNLOADED)
+ 		return;
+ 
++	/* Direct Mode's copy stream may be left running from before. */
++	scoped_guard(mutex, &spec->chipio_mutex)
++		ae7_stream_off_no_mutex(codec, 0x14);
++
+ 	ca0132_alt_init_analog_mics(codec);
+ 	ca0132_alt_start_dsp_audio_streams(codec);
+ 	ae7_post_dsp_setup_ports(codec);
+@@ -8859,8 +9269,12 @@ static void ae7_setup_defaults(struct hda_codec *codec)
+ 	ca0113_mmio_gpio_set(codec, 1, spec->ae7_led_on);
+ 
+ 	/* DAC volume, see ae7_dac_volume_set(). */
+-	ae7_dac_volume_set(codec, 0, spec->ae7_dac_vol[0]);
+-	ae7_dac_volume_set(codec, 1, spec->ae7_dac_vol[1]);
++	ae7_dac_volume_update(codec);
++
++	/* The DSP setup above restored the DSP routing and 96 kHz clock. */
++	spec->ae7_direct_rate = 0;
++	if (spec->ae7_direct)
++		ae7_direct_set_routing(codec, true);
+ 	ca0113_mmio_command_set_type2(codec, 0x48, 0x07, 0x80);
+ 
+ 	/* out, in effects + voicefx */
+-- 
+2.43.0
+

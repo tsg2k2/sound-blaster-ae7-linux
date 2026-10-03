@@ -1,0 +1,65 @@
+From bc9f7b451cc27661d861cf6d29fb8179409bcd83 Mon Sep 17 00:00:00 2001
+From: Yury Ilyanok <yury.ilyanok@gmail.com>
+Date: Mon, 28 Sep 2026 15:34:59 -0400
+Subject: [PATCH 17/22] ALSA: hda/ca0132: keep the AE-7 codec powered while
+ idle
+
+Runtime PM puts the AE-7's codec in D3 about a second after every
+playback stream closes and brings it back for the next one, which stops
+and restarts the chip's clocks and the DAC's serial link each time; that
+pops in the output after playback ends.
+
+Keep the codec powered while idle: hold a runtime PM reference for the
+AE-7 from the first control build until the driver goes away.
+(pm_runtime_forbid() does not stick: the controller's power_save setting
+re-allows runtime PM after the codec registers.)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Woj4ae6LQ1dsYS3VESWMhw
+---
+ sound/hda/codecs/ca0132.c | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
+index 78fb92a..f724b83 100644
+--- a/sound/hda/codecs/ca0132.c
++++ b/sound/hda/codecs/ca0132.c
+@@ -1174,6 +1174,7 @@ struct ca0132_spec {
+ 	unsigned int ae7_stream_tag;
+ 	unsigned int ae7_stream_fmt;
+ 	unsigned char ae7_dsp_primed;
++	unsigned char ae7_pm_held;
+ 	struct snd_pcm_substream *ae7_substream;
+ 	struct delayed_work ae7_prime_work;
+ 	unsigned int ae7_prime_tries;
+@@ -10682,6 +10683,10 @@ static void ca0132_free(struct hda_codec *codec)
+ 	cancel_delayed_work_sync(&spec->unsol_hp_work);
+ 	cancel_delayed_work_sync(&spec->ae7_prime_work);
+ 	snd_hda_power_up(codec);
++	if (spec->ae7_pm_held) {
++		snd_hda_power_down(codec);
++		spec->ae7_pm_held = 0;
++	}
+ 	switch (ca0132_quirk(spec)) {
+ 	case QUIRK_SBZ:
+ 		sbz_exit_chip(codec);
+@@ -11183,6 +11188,16 @@ static int ca0132_codec_build_controls(struct hda_codec *codec)
+ {
+ 	struct ca0132_spec *spec = codec->spec;
+ 
++	/*
++	 * Keep the AE-7 powered while idle, so that the DAC link never stops
++	 * between sounds, instead of letting runtime PM put the codec in D3
++	 * after every playback, which pops.
++	 */
++	if (ca0132_quirk(spec) == QUIRK_AE7 && !spec->ae7_pm_held) {
++		snd_hda_power_up(codec);
++		spec->ae7_pm_held = 1;
++	}
++
+ 	switch (ca0132_quirk(spec)) {
+ 	case QUIRK_GENERIC:
+ 		return snd_hda_gen_build_controls(codec);
+-- 
+2.43.0
+

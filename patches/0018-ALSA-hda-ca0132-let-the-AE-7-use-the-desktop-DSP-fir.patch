@@ -1,0 +1,43 @@
+From 1b4b7a4e4ab8ac2d6aaa866462d7abbe51a5bdb7 Mon Sep 17 00:00:00 2001
+From: Yury Ilyanok <yury.ilyanok@gmail.com>
+Date: Mon, 28 Sep 2026 19:48:22 -0400
+Subject: [PATCH 18/22] ALSA: hda/ca0132: let the AE-7 use the desktop DSP
+ firmware
+
+The AE-7 loads the generic ctefx.bin, while the Sound Blaster Z, Recon3D
+and AE-5 load ctefx-desktop.bin when it is present. The desktop image
+works on the AE-7 too: playback in both modes, all rates and channel
+counts, capture and the effects work as with ctefx.bin. Try
+ctefx-desktop.bin for the AE-7 as well, without a warning when it is
+missing, and log which firmware was loaded.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Woj4ae6LQ1dsYS3VESWMhw
+---
+ sound/hda/codecs/ca0132.c | 8 +++++---
+ 1 file changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
+index f724b83..7acf7bf 100644
+--- a/sound/hda/codecs/ca0132.c
++++ b/sound/hda/codecs/ca0132.c
+@@ -9618,11 +9618,13 @@ static bool ca0132_download_dsp_images(struct hda_codec *codec)
+ 	case QUIRK_SBZ:
+ 	case QUIRK_R3D:
+ 	case QUIRK_AE5:
+-		if (request_firmware(&fw_entry, DESKTOP_EFX_FILE,
+-					codec->card->dev) != 0)
++	case QUIRK_AE7:
++		if (firmware_request_nowarn(&fw_entry, DESKTOP_EFX_FILE,
++					    codec->card->dev) != 0)
+ 			codec_dbg(codec, "Desktop firmware not found.");
+ 		else
+-			codec_dbg(codec, "Desktop firmware selected.");
++			codec_info(codec, "using DSP firmware %s\n",
++				   DESKTOP_EFX_FILE);
+ 		break;
+ 	case QUIRK_R3DI:
+ 		if (request_firmware(&fw_entry, R3DI_EFX_FILE,
+-- 
+2.43.0
+
