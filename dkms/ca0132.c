@@ -1341,12 +1341,12 @@ static const struct hda_pintbl r3di_pincfgs[] = {
 };
 
 static const struct hda_pintbl ae7_pincfgs[] = {
-	{ 0x0b, 0x01017010 },
+	{ 0x0b, 0x01017110 }, /* Front out, no presence detection */
 	{ 0x0c, 0x014510f0 },
 	{ 0x0d, 0x414510f0 },
 	{ 0x0e, 0x01c520f0 },
 	{ 0x0f, 0x01017114 },
-	{ 0x10, 0x01017011 },
+	{ 0x10, 0x01017111 }, /* Center/LFE out, no presence detection */
 	{ 0x11, 0x0121701f }, /* Rear headphone jack */
 	{ 0x12, 0x01a170f0 },
 	{ 0x13, 0x908700f0 },
@@ -6020,6 +6020,14 @@ static int ca0132_vnode_switch_set(struct snd_kcontrol *kcontrol,
 	}
 
 	if (nid == VNID_HP_ASEL) {
+		/*
+		 * Turning auto-detect off keeps the output in use, rather
+		 * than switching to a manual selection that may never have
+		 * been made (and switching the relays back and forth while a
+		 * saved state is restored).
+		 */
+		if (!spec->vnode_lswitch[VNID_HP_ASEL - VNODE_START_NID])
+			spec->out_enum_val = spec->cur_out_type;
 		if (ca0132_use_alt_functions(spec))
 			ca0132_alt_select_out(codec);
 		else
@@ -6427,6 +6435,9 @@ static int ca0132_alt_input_source_put(struct snd_kcontrol *kcontrol,
 	if (sel >= items)
 		return 0;
 
+	if (sel == spec->in_enum_val)
+		return 0;
+
 	codec_dbg(codec, "ca0132_alt_input_select: sel=%d, preset=%s\n",
 		    sel, in_src_str[sel]);
 
@@ -6470,6 +6481,10 @@ static int ca0132_alt_output_select_put(struct snd_kcontrol *kcontrol,
 	unsigned int items = NUM_OF_OUTPUTS;
 
 	if (sel >= items)
+		return 0;
+
+	if (sel == spec->out_enum_val &&
+	    !spec->vnode_lswitch[VNID_HP_ASEL - VNODE_START_NID])
 		return 0;
 
 	codec_dbg(codec, "ca0132_alt_output_select: sel=%d, preset=%s\n",

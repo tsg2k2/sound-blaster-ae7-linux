@@ -1,7 +1,7 @@
 From 1178c6cd1a9d1d9fbaca6be0b2ca5ca40139ad9f Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 13:30:48 -0400
-Subject: [PATCH 08/22] ALSA: hda/ca0132: describe the AE-7 rear headphone jack
+Subject: [PATCH 08/24] ALSA: hda/ca0132: describe the AE-7 rear headphone jack
  as headphone
 
 Pin 0x11 is the AE-7 rear headphone jack; the driver already uses it as

@@ -1,7 +1,7 @@
 From 475d75e59cbbaf3fbedaf218bc1608e526284c16 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 1 Oct 2026 20:36:00 -0400
-Subject: [PATCH 22/22] ALSA: hda/ca0132: standard headphone and line-out
+Subject: [PATCH 22/24] ALSA: hda/ca0132: standard headphone and line-out
  controls for the AE-7
 
 The AE-7 switched between speakers and headphones only with the custom

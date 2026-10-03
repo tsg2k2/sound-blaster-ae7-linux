@@ -1,7 +1,7 @@
 From bc9f7b451cc27661d861cf6d29fb8179409bcd83 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Mon, 28 Sep 2026 15:34:59 -0400
-Subject: [PATCH 17/22] ALSA: hda/ca0132: keep the AE-7 codec powered while
+Subject: [PATCH 17/24] ALSA: hda/ca0132: keep the AE-7 codec powered while
  idle
 
 Runtime PM puts the AE-7's codec in D3 about a second after every

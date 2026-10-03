@@ -1,7 +1,7 @@
 From 5df70e31ef2fa14ac258de69e128bc5d7b3c4d30 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 23:41:34 -0400
-Subject: [PATCH 15/22] ALSA: hda/ca0132: AE-7 Direct Mode: grey out DSP
+Subject: [PATCH 15/24] ALSA: hda/ca0132: AE-7 Direct Mode: grey out DSP
  controls, switch while playing
 
 While Direct Mode bypasses the DSP, its playback controls (effects and

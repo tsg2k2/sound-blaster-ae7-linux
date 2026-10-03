@@ -1,7 +1,7 @@
 From 99c8ab5cbf855d62e837e74c6635bfa9a83f22df Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 14:39:44 -0400
-Subject: [PATCH 10/22] ALSA: hda/ca0132: don't advertise a dB scale for
+Subject: [PATCH 10/24] ALSA: hda/ca0132: don't advertise a dB scale for
  controls without one
 
 The "FX: ... Volume" effect level sliders are built from

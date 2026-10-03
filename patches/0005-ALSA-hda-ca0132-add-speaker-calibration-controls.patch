@@ -1,7 +1,7 @@
 From 43e8bd56f0b0f3e913266b50887fec1a5e735bdf Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 16:54:40 -0400
-Subject: [PATCH 05/22] ALSA: hda/ca0132: add speaker calibration controls
+Subject: [PATCH 05/24] ALSA: hda/ca0132: add speaker calibration controls
 
 The DSP has per-channel speaker level, polarity and delay parameters
 (module 0x96, SPEAKER_TUNING_*), taking the level in dB (-20 to +20),

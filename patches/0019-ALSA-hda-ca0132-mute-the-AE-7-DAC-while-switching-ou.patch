@@ -1,7 +1,7 @@
 From 4fbd638fca3bc973e0d4bbcf9d7b72b4a00323da Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Mon, 28 Sep 2026 20:19:39 -0400
-Subject: [PATCH 19/22] ALSA: hda/ca0132: mute the AE-7 DAC while switching
+Subject: [PATCH 19/24] ALSA: hda/ca0132: mute the AE-7 DAC while switching
  outputs
 
 Switching between speakers and headphones flips the AE-7's output and

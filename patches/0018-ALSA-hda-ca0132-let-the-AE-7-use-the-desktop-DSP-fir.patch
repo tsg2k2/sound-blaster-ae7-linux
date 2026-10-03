@@ -1,7 +1,7 @@
 From 1b4b7a4e4ab8ac2d6aaa866462d7abbe51a5bdb7 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Mon, 28 Sep 2026 19:48:22 -0400
-Subject: [PATCH 18/22] ALSA: hda/ca0132: let the AE-7 use the desktop DSP
+Subject: [PATCH 18/24] ALSA: hda/ca0132: let the AE-7 use the desktop DSP
  firmware
 
 The AE-7 loads the generic ctefx.bin, while the Sound Blaster Z, Recon3D

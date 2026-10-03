@@ -1,7 +1,7 @@
 From 004ba0d44c47885675b3b3d1aa8d33395a8621d9 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 13:31:28 -0400
-Subject: [PATCH 09/22] ALSA: hda/ca0132: make Mic Boost a volume limited to
+Subject: [PATCH 09/24] ALSA: hda/ca0132: make Mic Boost a volume limited to
  the amplifier range
 
 Mic Boost is the input amplifier of the rear mic pin, exposed as a

@@ -1,7 +1,7 @@
 From 2a4f6557dac258430f6233a1ce177d23ff59c96e Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 16:58:08 -0400
-Subject: [PATCH 07/22] ALSA: hda/ca0132: add an AE-7 DAC volume control
+Subject: [PATCH 07/24] ALSA: hda/ca0132: add an AE-7 DAC volume control
 
 The AE-7 DAC has left/right attenuation registers (0x0f/0x10 behind
 region2 group 0x48) in 0.5 dB steps, with 0xff muting. The driver sets

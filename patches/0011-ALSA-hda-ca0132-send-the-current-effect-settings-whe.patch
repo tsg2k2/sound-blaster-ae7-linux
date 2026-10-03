@@ -1,7 +1,7 @@
 From a29a6bc526c70e021fbe748e23fcfea32952a809 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 14:42:28 -0400
-Subject: [PATCH 11/22] ALSA: hda/ca0132: send the current effect settings when
+Subject: [PATCH 11/24] ALSA: hda/ca0132: send the current effect settings when
  setting up the DSP
 
 After the DSP is loaded (at probe and on every resume), the setup code

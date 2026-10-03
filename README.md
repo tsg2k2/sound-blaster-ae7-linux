@@ -31,7 +31,10 @@ Tested on an AE-7 with Linux 7.2.6.
 
 - **Outputs:** the AE-7 has a volume and mute per output, the standard
   `Headphone` and `Front` (line out) controls, so the stock **Headphones** and
-  **Line Out** ports work: the Headphones port follows the rear headphone jack,
+  **Line Out** ports work: the Headphones port follows the rear headphone jack
+  and takes over while headphones are plugged in; Line Out is always offered
+  (the line outs have no presence detection), so unplugging headphones goes
+  back to it;
   the volume slider and mute act on the output in use, and choosing a port
   switches the card's relays. The card's own selector is `AE-7: Output Select`
   (it was `Output Select`, which PipeWire's stock paths map into every port).
@@ -217,7 +220,7 @@ sudo ./uninstall.sh
 ## Upstream
 
 `patches/` is a `git format-patch` series against linux-stable v7.2.6
-(`sound/hda/codecs/ca0132.c`) intended for the ALSA list: 22 patches, each
+(`sound/hda/codecs/ca0132.c`) intended for the ALSA list: 24 patches, each
 building on its own and clean under `checkpatch.pl --strict`, fixes first
 where possible, then the AE-7 features. Before sending, the commits need the
 sender's `Signed-off-by:` and the kernel's AI-assistance tag in place of the

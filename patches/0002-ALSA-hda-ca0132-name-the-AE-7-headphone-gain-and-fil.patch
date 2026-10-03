@@ -1,7 +1,7 @@
 From f41a388886d111221b1fa319434e203e2f405878 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:44:51 -0400
-Subject: [PATCH 02/22] ALSA: hda/ca0132: name the AE-7 headphone gain and
+Subject: [PATCH 02/24] ALSA: hda/ca0132: name the AE-7 headphone gain and
  filter controls AE-7
 
 The AE-7 shares the AE-5 headphone gain and DAC filter controls, but they

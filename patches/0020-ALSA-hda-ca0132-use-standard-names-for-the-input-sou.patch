@@ -1,7 +1,7 @@
 From efd4d4091f6cb9b089b5e8ee089cd8e2f388a800 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 1 Oct 2026 10:32:37 -0400
-Subject: [PATCH 20/22] ALSA: hda/ca0132: use standard names for the input
+Subject: [PATCH 20/24] ALSA: hda/ca0132: use standard names for the input
  sources
 
 The "Input Source" items were "Microphone", "Line In" and "Front

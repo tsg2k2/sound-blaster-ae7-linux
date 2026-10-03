@@ -1,7 +1,7 @@
 From b665955fb39c7de15be03c9a0b32febcfc7bbed0 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:44:40 -0400
-Subject: [PATCH 01/22] ALSA: hda/ca0132: add a switch for the AE-7 on-card
+Subject: [PATCH 01/24] ALSA: hda/ca0132: add a switch for the AE-7 on-card
  LEDs
 
 The Sound Blaster AE-7 has white on-card LEDs wired to GPIO pin 1 of the

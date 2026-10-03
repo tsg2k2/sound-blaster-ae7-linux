@@ -1,7 +1,7 @@
 From aa1c4d4934f99a0885c62e8705b3a5b5ca05c841 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:45:15 -0400
-Subject: [PATCH 04/22] ALSA: hda/ca0132: document the AE-7 ASI stream and
+Subject: [PATCH 04/24] ALSA: hda/ca0132: document the AE-7 ASI stream and
  region2 commands
 
 Replace the speculation about an AE-7 stream "left out" of the ASI setup:

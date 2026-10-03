@@ -1,7 +1,7 @@
 From c447253a9fab3ee0a21278bcbc8d71d259b96f5f Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 16:56:36 -0400
-Subject: [PATCH 06/22] ALSA: hda/ca0132: enable the AE-7 S/PDIF input
+Subject: [PATCH 06/24] ALSA: hda/ca0132: enable the AE-7 S/PDIF input
 
 The AE-7 has an optical S/PDIF input on pin 0x0e, feeding digital input
 converter node 0x09, but the driver creates no capture stream for it.

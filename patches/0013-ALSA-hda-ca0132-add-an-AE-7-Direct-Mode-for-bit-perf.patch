@@ -1,7 +1,7 @@
 From 5967e484172f460402de1dcd4d6c2dd5d7239a56 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 15:06:42 -0400
-Subject: [PATCH 13/22] ALSA: hda/ca0132: add an AE-7 Direct Mode for
+Subject: [PATCH 13/24] ALSA: hda/ca0132: add an AE-7 Direct Mode for
  bit-perfect playback up to 192 kHz
 
 On the AE-7 all playback goes through the DSP, whose output feeds the

@@ -1,7 +1,7 @@
 From b772ae9c757822bb33d30235db50333dbaafe2c8 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:45:01 -0400
-Subject: [PATCH 03/22] ALSA: hda/ca0132: don't list Front Microphone as an
+Subject: [PATCH 03/24] ALSA: hda/ca0132: don't list Front Microphone as an
  AE-7 input source
 
 The AE-7 has no front microphone, so ca0132_alt_input_source_put()

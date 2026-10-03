@@ -1,7 +1,7 @@
 From 79f5765036a2e5306f9cff2563b818d9f2df3576 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 14:42:29 -0400
-Subject: [PATCH 12/22] ALSA: hda/ca0132: start with all effects off
+Subject: [PATCH 12/24] ALSA: hda/ca0132: start with all effects off
 
 The initial effect on/off states are taken from ca0132_effects[].reqs[0],
 the DSP request number of each effect, so effects whose request number

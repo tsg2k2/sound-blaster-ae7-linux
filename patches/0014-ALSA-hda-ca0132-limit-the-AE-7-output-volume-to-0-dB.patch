@@ -1,7 +1,7 @@
 From ff1f6e7c14868b3eff639883f813f8b438774985 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 20:07:22 -0400
-Subject: [PATCH 14/22] ALSA: hda/ca0132: limit the AE-7 output volume to 0 dB
+Subject: [PATCH 14/24] ALSA: hda/ca0132: limit the AE-7 output volume to 0 dB
 
 The front DAC's amplifier caps offer 99 steps with 0 dB at step 90; the
 steps above are +1 to +9 dB of gain that the DSP applies. With the AE-7
