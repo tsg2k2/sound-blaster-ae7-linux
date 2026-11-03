@@ -1,4 +1,4 @@
-From 2865b6e6a72f859b6447adc78e78338355afa140 Mon Sep 17 00:00:00 2001
+From b66a60046937b52616e71f1f7788435968a3a8fd Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Mon, 28 Sep 2026 19:48:22 -0400
 Subject: [PATCH 09/11] ALSA: hda/ca0132: let the AE-7 use the desktop DSP
@@ -12,6 +12,7 @@ ctefx-desktop.bin for the AE-7 as well, without a warning when it is
 missing, and log which firmware was loaded.
 
 Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
  sound/hda/codecs/ca0132.c | 8 +++++---
  1 file changed, 5 insertions(+), 3 deletions(-)

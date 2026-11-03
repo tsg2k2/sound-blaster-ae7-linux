@@ -1,4 +1,4 @@
-From b27a3320a0e556951ab6867991d67bebeb79630b Mon Sep 17 00:00:00 2001
+From 8cd2bd134f0e58c0ddf4d951fdab6421e46a6add Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:45:15 -0400
 Subject: [PATCH 05/11] ALSA: hda/ca0132: enable the AE-7 S/PDIF input and
@@ -31,6 +31,7 @@ Keep node 0x09 on stream 0x01 and set dig_in for the AE-7, so the
 controls are created, as on the Sound Blaster Z.
 
 Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
  sound/hda/codecs/ca0132.c | 22 +++++++++++++++-------
  1 file changed, 15 insertions(+), 7 deletions(-)

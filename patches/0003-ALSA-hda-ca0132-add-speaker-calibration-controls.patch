@@ -1,4 +1,4 @@
-From 1ac34b9d57a67d54788aeb45d4dbb4ac95913325 Mon Sep 17 00:00:00 2001
+From 865482aaf22464f3386dfddc41388e6bad1b4d6e Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 16:54:40 -0400
 Subject: [PATCH 03/11] ALSA: hda/ca0132: add speaker calibration controls
@@ -23,6 +23,7 @@ a small integer-only helper; the resulting values are bit-identical to
 the previous floating point constants.
 
 Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
  sound/hda/codecs/ca0132.c | 351 +++++++++++++++++++++++++++++++++-----
  1 file changed, 313 insertions(+), 38 deletions(-)

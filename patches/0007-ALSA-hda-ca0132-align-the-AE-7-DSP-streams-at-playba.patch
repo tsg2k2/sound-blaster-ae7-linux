@@ -1,4 +1,4 @@
-From fddab4a7e099a610c0a45b0a82ca3c5d4958e9c5 Mon Sep 17 00:00:00 2001
+From 45f86b7b790b7321275fa68f7d94f699384638cb Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Mon, 28 Sep 2026 13:31:12 -0400
 Subject: [PATCH 07/11] ALSA: hda/ca0132: align the AE-7 DSP streams at
@@ -37,6 +37,7 @@ forget the stream before returning early, so that no later Direct Mode
 switch uses it.
 
 Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
  sound/hda/codecs/ca0132.c | 167 ++++++++++++++++++++++++++++++++++----
  1 file changed, 151 insertions(+), 16 deletions(-)

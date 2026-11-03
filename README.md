@@ -227,8 +227,26 @@ sudo ./uninstall.sh
 (`tiwai/sound.git` `for-next`, base commit in each patch) intended for the
 linux-sound list: 11 patches, each building on its own and clean under
 `checkpatch.pl --strict`, fixes first where possible, then the AE-7 features.
-The commits carry the kernel's `Assisted-by:` tag; the sender's
-`Signed-off-by:` is added when they are sent.
+The commits carry the sender's `Signed-off-by:` and the kernel's
+`Assisted-by:` tag. Not submitted yet.
+
+## How this was made
+
+The driver changes were developed with an AI coding assistant (Claude), which
+wrote most of the code, the commit messages and the test scripts, and ran the
+measurements on the author's AE-7. Every change was reviewed and tested on
+real hardware by the author, who answers for all of it. The kernel patches
+carry an `Assisted-by:` tag, as the kernel's
+[AI coding assistant guidelines](https://docs.kernel.org/process/coding-assistants.html)
+ask.
+
+## Testing on other cards
+
+The changes were tested on one AE-7 only. Patches 1-3 (control TLV fix,
+initial effect state, speaker calibration) also affect the Sound Blaster Z,
+ZxR, Recon3D and AE-5. Reports from those cards, and from other AE-7
+owners, are very welcome: please open an issue with the "Test report"
+template.
 
 ## License
 

@@ -1,4 +1,4 @@
-From 7fb5ad5585a977692b9f0427e9db5e0e4c7954ee Mon Sep 17 00:00:00 2001
+From ae326577e0c6a7da28a1088896816e6946327c14 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 15:06:42 -0400
 Subject: [PATCH 06/11] ALSA: hda/ca0132: add an AE-7 Direct Mode for
@@ -74,6 +74,7 @@ when a stream is prepared (-EINVAL), and check the rate as well as the
 channel count before moving a running stream to Direct Mode.
 
 Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
  sound/hda/codecs/ca0132.c | 544 +++++++++++++++++++++++++++++++++++++-
  1 file changed, 540 insertions(+), 4 deletions(-)

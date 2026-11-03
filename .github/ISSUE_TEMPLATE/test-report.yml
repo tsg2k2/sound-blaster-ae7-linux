@@ -1,0 +1,62 @@
+name: Test report
+description: Report how the driver works on your card (works or not, both help)
+title: "Test report: <card> on <kernel>"
+labels: ["test report"]
+body:
+  - type: dropdown
+    id: card
+    attributes:
+      label: 'Card'
+      options:
+        - Sound Blaster AE-7
+        - Sound Blaster AE-5 / AE-5 Plus
+        - Sound Blaster Z / Z SE
+        - Sound Blaster ZxR
+        - Sound BlasterX / Recon3D
+        - Other CA0132 card
+    validations:
+      required: true
+  - type: input
+    id: kernel
+    attributes:
+      label: 'Kernel (uname -r) and distribution'
+    validations:
+      required: true
+  - type: input
+    id: driver
+    attributes:
+      label: 'Driver version (dkms status | grep ca0132)'
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: 'Overall result'
+      options:
+        - Everything I tried works
+        - Something does not work (describe below)
+        - Worse than the stock driver (describe below)
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: 'What you tested and what happened'
+      description: 'Outputs used (headphones, speakers, optical), Direct Mode on/off, microphone or line in, sound server (PipeWire/PulseAudio), anything that sounds wrong.'
+    validations:
+      required: true
+  - type: textarea
+    id: verify
+    attributes:
+      label: 'Output of tools/ae7-verify.sh (AE-7 only)'
+      render: text
+  - type: textarea
+    id: dmesg
+    attributes:
+      label: "Kernel log (sudo dmesg | grep -iE 'ca0132|snd_hda')"
+      render: text
+  - type: textarea
+    id: lspci
+    attributes:
+      label: 'lspci -nnk -d 1102:'
+      render: text

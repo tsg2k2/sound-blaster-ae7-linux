@@ -1,4 +1,4 @@
-From 6cdee707f063e61abe877f275f3c27e43af60533 Mon Sep 17 00:00:00 2001
+From fbede20b8cc39870a25f00b2c5c68bb636c8f72b Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:44:40 -0400
 Subject: [PATCH 04/11] ALSA: hda/ca0132: add AE-7 LED switch and DAC volume
@@ -26,6 +26,7 @@ value is reapplied when the DSP is set up again. It can only attenuate,
 so it cannot raise the output above the current level.
 
 Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
  sound/hda/codecs/ca0132.c | 146 ++++++++++++++++++++++++++++++++++++--
  1 file changed, 139 insertions(+), 7 deletions(-)
