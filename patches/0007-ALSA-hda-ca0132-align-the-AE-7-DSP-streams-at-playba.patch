@@ -1,4 +1,4 @@
-From c2d85f09db0568cd9b0a6bcb3876e5f5e984d4b0 Mon Sep 17 00:00:00 2001
+From fddab4a7e099a610c0a45b0a82ca3c5d4958e9c5 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Mon, 28 Sep 2026 13:31:12 -0400
 Subject: [PATCH 07/11] ALSA: hda/ca0132: align the AE-7 DSP streams at

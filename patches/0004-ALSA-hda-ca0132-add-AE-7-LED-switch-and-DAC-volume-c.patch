@@ -1,4 +1,4 @@
-From da8f62efac7582f536add26992328b3baddc3cf4 Mon Sep 17 00:00:00 2001
+From 6cdee707f063e61abe877f275f3c27e43af60533 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:44:40 -0400
 Subject: [PATCH 04/11] ALSA: hda/ca0132: add AE-7 LED switch and DAC volume

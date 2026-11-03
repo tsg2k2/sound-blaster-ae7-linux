@@ -1,4 +1,4 @@
-From 8fa813700b0498199b9f024eb2d2636e69958f08 Mon Sep 17 00:00:00 2001
+From f3aee653c2ce7cc72eebc0cecca7d45207320e64 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 13:30:48 -0400
 Subject: [PATCH 11/11] ALSA: hda/ca0132: standard headphone and line-out

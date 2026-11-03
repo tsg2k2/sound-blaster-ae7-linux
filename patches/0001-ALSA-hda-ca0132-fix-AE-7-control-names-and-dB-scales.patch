@@ -1,4 +1,4 @@
-From 1368716c9ae56055050d462ea4c8d894108f7c5b Mon Sep 17 00:00:00 2001
+From 2fbf2a7b43e6f377187750375a2e5a87d38aab2b Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:44:51 -0400
 Subject: [PATCH 01/11] ALSA: hda/ca0132: fix AE-7 control names and dB scales
@@ -90,7 +90,7 @@ index 896091c11..162c259fd 100644
  	knew.get = ae5_sound_filter_get;
  	knew.put = ae5_sound_filter_put;
 
-base-commit: a4311e9447bbb219044db38897f95be112f46a8a
+base-commit: 7351d9ac8f33a00bcdc2b81db025454c067cfb85
 -- 
 2.43.0
 

@@ -1,4 +1,4 @@
-From f6447d635998ca5eaaf56130aa8ea2e02f423bd5 Mon Sep 17 00:00:00 2001
+From 53acb922d52dfbc909a8ce4d297c8e1f523cb7c8 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Mon, 28 Sep 2026 15:34:59 -0400
 Subject: [PATCH 08/11] ALSA: hda/ca0132: keep the AE-7 codec powered while

@@ -1,4 +1,4 @@
-From d850095fa00f568ef977fc17087b6da41afc6d6c Mon Sep 17 00:00:00 2001
+From 1ac34b9d57a67d54788aeb45d4dbb4ac95913325 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 16:54:40 -0400
 Subject: [PATCH 03/11] ALSA: hda/ca0132: add speaker calibration controls

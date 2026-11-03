@@ -1,4 +1,4 @@
-From 512daecf37456a89012eb2bbfea3ebb1171f7b89 Mon Sep 17 00:00:00 2001
+From 7fb5ad5585a977692b9f0427e9db5e0e4c7954ee Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 15:06:42 -0400
 Subject: [PATCH 06/11] ALSA: hda/ca0132: add an AE-7 Direct Mode for

@@ -1,4 +1,4 @@
-From 7bdc06bb922f2717e92f89d9dd59c4e87337d2e2 Mon Sep 17 00:00:00 2001
+From dc4998493813cc4d99cc435c91aeabf5104be405 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:45:01 -0400
 Subject: [PATCH 10/11] ALSA: hda/ca0132: fix the input source and mic boost

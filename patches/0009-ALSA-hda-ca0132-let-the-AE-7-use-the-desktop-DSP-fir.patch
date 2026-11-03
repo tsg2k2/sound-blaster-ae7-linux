@@ -1,4 +1,4 @@
-From 48d8a405bd8e69b75b58d6275808842be4534e8e Mon Sep 17 00:00:00 2001
+From 2865b6e6a72f859b6447adc78e78338355afa140 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Mon, 28 Sep 2026 19:48:22 -0400
 Subject: [PATCH 09/11] ALSA: hda/ca0132: let the AE-7 use the desktop DSP

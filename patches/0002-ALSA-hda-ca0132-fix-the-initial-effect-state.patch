@@ -1,4 +1,4 @@
-From 598949cfaa2eb05230dcb0b8924307eb1b0febe9 Mon Sep 17 00:00:00 2001
+From a303418b83f1d15ca9414004d9fca6a089820ac0 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 14:42:28 -0400
 Subject: [PATCH 02/11] ALSA: hda/ca0132: fix the initial effect state
