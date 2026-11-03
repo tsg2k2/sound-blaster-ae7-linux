@@ -1,4 +1,4 @@
-From 219132b865ef7829b8ed5475fae2a1cc908e12cd Mon Sep 17 00:00:00 2001
+From da8f62efac7582f536add26992328b3baddc3cf4 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:44:40 -0400
 Subject: [PATCH 04/11] ALSA: hda/ca0132: add AE-7 LED switch and DAC volume
@@ -25,17 +25,16 @@ steps with the lowest step muting, defaulting to the current -2 dB. The
 value is reapplied when the DSP is set up again. It can only attenuate,
 so it cannot raise the output above the current level.
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01Woj4ae6LQ1dsYS3VESWMhw
+Assisted-by: Claude:claude-opus-5-5
 ---
  sound/hda/codecs/ca0132.c | 146 ++++++++++++++++++++++++++++++++++++--
  1 file changed, 139 insertions(+), 7 deletions(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index 5957be6..73a65ed 100644
+index b9bf91630..12b2c4b31 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
-@@ -152,6 +152,8 @@ enum {
+@@ -153,6 +153,8 @@ enum {
  	SPEAKER_FULL_RANGE_REAR,
  	BASS_REDIRECTION,
  	BASS_REDIRECTION_XOVER,
@@ -44,7 +43,7 @@ index 5957be6..73a65ed 100644
  #define EFFECTS_COUNT  (EFFECT_END_NID - EFFECT_START_NID)
  };
  
-@@ -1158,6 +1160,9 @@ struct ca0132_spec {
+@@ -1161,6 +1163,9 @@ struct ca0132_spec {
  	unsigned char ae5_filter_val;
  	/* ZxR Control Values */
  	unsigned char zxr_gain_set;
@@ -54,7 +53,7 @@ index 5957be6..73a65ed 100644
  	/* Speaker calibration, see CALIB_CHANNELS */
  	int calib_level[CALIB_CHANNELS];
  	unsigned int calib_delay_us[CALIB_CHANNELS];
-@@ -5667,6 +5672,32 @@ static int zxr_headphone_gain_set(struct hda_codec *codec, long val)
+@@ -5677,6 +5682,32 @@ static int zxr_headphone_gain_set(struct hda_codec *codec, long val)
  	return 0;
  }
  
@@ -87,7 +86,7 @@ index 5957be6..73a65ed 100644
  /*
   * Manual output selection (HP/Speaker Playback Switch or alt Output Select)
   * is meaningful only when HP/Speaker auto-detect is disabled, since the
-@@ -6457,6 +6488,11 @@ static int ca0132_switch_get(struct snd_kcontrol *kcontrol,
+@@ -6468,6 +6499,11 @@ static int ca0132_switch_get(struct snd_kcontrol *kcontrol,
  		return 0;
  	}
  
@@ -99,7 +98,7 @@ index 5957be6..73a65ed 100644
  	if (nid == SPEAKER_FULL_RANGE_FRONT || nid == SPEAKER_FULL_RANGE_REAR) {
  		*valp = spec->speaker_range_val[nid - SPEAKER_FULL_RANGE_FRONT];
  		return 0;
-@@ -6530,6 +6566,15 @@ static int ca0132_switch_put(struct snd_kcontrol *kcontrol,
+@@ -6541,6 +6577,15 @@ static int ca0132_switch_put(struct snd_kcontrol *kcontrol,
  		return 1;
  	}
  
@@ -115,7 +114,7 @@ index 5957be6..73a65ed 100644
  	if (nid == ZXR_HEADPHONE_GAIN) {
  		spec->zxr_gain_set = *valp;
  		if (spec->cur_out_type == HEADPHONE_OUT)
-@@ -7048,6 +7093,82 @@ static int zxr_add_headphone_gain_switch(struct hda_codec *codec)
+@@ -7068,6 +7113,82 @@ static int zxr_add_headphone_gain_switch(struct hda_codec *codec)
  				snd_ctl_new1(&knew, codec));
  }
  
@@ -198,7 +197,7 @@ index 5957be6..73a65ed 100644
  /*
   * Speaker calibration controls: one value per channel (FL, FR, C, LFE, RL,
   * RR). They take effect while the output is set to speakers.
-@@ -7474,6 +7595,14 @@ static int ca0132_build_controls(struct hda_codec *codec)
+@@ -7498,6 +7619,14 @@ static int ca0132_build_controls(struct hda_codec *codec)
  		err = ae5_add_sound_filter_enum(codec);
  		if (err < 0)
  			return err;
@@ -213,7 +212,7 @@ index 5957be6..73a65ed 100644
  		break;
  	case QUIRK_ZXR:
  		err = zxr_add_headphone_gain_switch(codec);
-@@ -8397,7 +8526,7 @@ static void ae7_post_dsp_asi_setup_ports(struct hda_codec *codec)
+@@ -8421,7 +8550,7 @@ static void ae7_post_dsp_asi_setup_ports(struct hda_codec *codec)
  	 */
  
  	ca0113_mmio_gpio_set(codec, 0, 1);
@@ -222,7 +221,7 @@ index 5957be6..73a65ed 100644
  
  	ca0113_mmio_command_set_type2(codec, 0x48, 0x07, 0x83);
  	chipio_write_no_mutex(codec, 0x18b03c, 0x00000000);
-@@ -8716,15 +8845,15 @@ static void ae7_setup_defaults(struct hda_codec *codec)
+@@ -9099,15 +9228,15 @@ static void ae7_setup_defaults(struct hda_codec *codec)
  	ae7_post_dsp_asi_setup(codec);
  
  	/*
@@ -244,7 +243,7 @@ index 5957be6..73a65ed 100644
  	ca0113_mmio_command_set_type2(codec, 0x48, 0x07, 0x80);
  
  	/* out, in effects + voicefx */
-@@ -9040,6 +9169,9 @@ static void ca0132_init_chip(struct hda_codec *codec)
+@@ -9421,6 +9550,9 @@ static void ca0132_init_chip(struct hda_codec *codec)
  		spec->cur_mic_type = REAR_MIC;
  
  	spec->cur_mic_boost = 0;

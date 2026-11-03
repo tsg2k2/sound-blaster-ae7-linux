@@ -1,4 +1,4 @@
-From 61157998412ceb3fed17473489b70733874851ac Mon Sep 17 00:00:00 2001
+From 1368716c9ae56055050d462ea4c8d894108f7c5b Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:44:51 -0400
 Subject: [PATCH 01/11] ALSA: hda/ca0132: fix AE-7 control names and dB scales
@@ -27,17 +27,16 @@ such device or address").
 
 Only advertise read/write access for them.
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01Woj4ae6LQ1dsYS3VESWMhw
+Assisted-by: Claude:claude-opus-5-5
 ---
  sound/hda/codecs/ca0132.c | 12 ++++++++++++
  1 file changed, 12 insertions(+)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index 3fe1198..d03d59a 100644
+index 896091c11..162c259fd 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
-@@ -4381,6 +4381,8 @@ static int add_tuning_control(struct hda_codec *codec,
+@@ -4391,6 +4391,8 @@ static int add_tuning_control(struct hda_codec *codec,
  		knew.info = mic_svm_ctl_info;
  		knew.get = tuning_ctl_get;
  		knew.put = mic_svm_ctl_put;
@@ -46,16 +45,16 @@ index 3fe1198..d03d59a 100644
  		break;
  	case EQUALIZER:
  		knew.info = equalizer_ctl_info;
-@@ -6634,6 +6636,8 @@ static int ca0132_alt_add_effect_slider(struct hda_codec *codec, hda_nid_t nid,
+@@ -6645,6 +6647,8 @@ static int ca0132_alt_add_effect_slider(struct hda_codec *codec, hda_nid_t nid,
  
- 	sprintf(namestr, "FX: %s %s Volume", pfx, dirstr[dir]);
+ 	snprintf(namestr, sizeof(namestr), "FX: %s %s Volume", pfx, dirstr[dir]);
  
 +	/* Plain 0-100 levels, not amplifier gains: no dB scale. */
 +	knew.access = SNDRV_CTL_ELEM_ACCESS_READWRITE;
  	knew.tlv.c = NULL;
  
  	switch (nid) {
-@@ -6791,6 +6795,8 @@ static int ca0132_alt_add_bass_redirection_crossover(struct hda_codec *codec)
+@@ -6802,6 +6806,8 @@ static int ca0132_alt_add_bass_redirection_crossover(struct hda_codec *codec)
  		HDA_CODEC_VOLUME_MONO(namestr, BASS_REDIRECTION_XOVER, 1, 0,
  				HDA_OUTPUT);
  
@@ -64,7 +63,7 @@ index 3fe1198..d03d59a 100644
  	knew.tlv.c = NULL;
  	knew.info = ca0132_alt_xbass_xover_slider_info;
  	knew.get = ca0132_alt_xbass_xover_slider_ctl_get;
-@@ -6852,9 +6858,12 @@ static int ca0132_alt_add_mic_boost_enum(struct hda_codec *codec)
+@@ -6872,9 +6878,12 @@ static inline int ae5_add_strip_controls(struct hda_codec *codec)
   */
  static int ae5_add_headphone_gain_enum(struct hda_codec *codec)
  {
@@ -77,7 +76,7 @@ index 3fe1198..d03d59a 100644
  	knew.info = ae5_headphone_gain_info;
  	knew.get = ae5_headphone_gain_get;
  	knew.put = ae5_headphone_gain_put;
-@@ -6869,9 +6878,12 @@ static int ae5_add_headphone_gain_enum(struct hda_codec *codec)
+@@ -6889,9 +6898,12 @@ static int ae5_add_headphone_gain_enum(struct hda_codec *codec)
   */
  static int ae5_add_sound_filter_enum(struct hda_codec *codec)
  {
@@ -90,6 +89,8 @@ index 3fe1198..d03d59a 100644
  	knew.info = ae5_sound_filter_info;
  	knew.get = ae5_sound_filter_get;
  	knew.put = ae5_sound_filter_put;
+
+base-commit: a4311e9447bbb219044db38897f95be112f46a8a
 -- 
 2.43.0
 

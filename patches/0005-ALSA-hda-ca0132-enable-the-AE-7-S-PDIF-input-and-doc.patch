@@ -1,4 +1,4 @@
-From 0d48b3228dbbb448ebe1a6e9bb6fcd36fb5bc39e Mon Sep 17 00:00:00 2001
+From 34195bf7d38910c200922a76966c65d17ddd2d8d Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:45:15 -0400
 Subject: [PATCH 05/11] ALSA: hda/ca0132: enable the AE-7 S/PDIF input and
@@ -30,17 +30,16 @@ Keep node 0x09 on stream 0x01 and set dig_in for the AE-7, so the
 "CA0132 Digital" PCM gets a capture stream and the IEC958 capture
 controls are created, as on the Sound Blaster Z.
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01Woj4ae6LQ1dsYS3VESWMhw
+Assisted-by: Claude:claude-opus-5-5
 ---
  sound/hda/codecs/ca0132.c | 22 +++++++++++++++-------
  1 file changed, 15 insertions(+), 7 deletions(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index 73a65ed..9a81ebb 100644
+index 12b2c4b31..8827d98bb 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
-@@ -3699,6 +3699,11 @@ static void ca0113_mmio_gpio_set(struct hda_codec *codec, unsigned int gpio_pin,
+@@ -3709,6 +3709,11 @@ static void ca0113_mmio_gpio_set(struct hda_codec *codec, unsigned int gpio_pin,
   * the card to get locked up until the memory was read. These commands
   * seem to work with three distinct values that I've taken to calling group,
   * target-id, and value.
@@ -52,7 +51,7 @@ index 73a65ed..9a81ebb 100644
   */
  static void ca0113_mmio_command_set(struct hda_codec *codec, unsigned int group,
  		unsigned int target, unsigned int value)
-@@ -8511,18 +8516,19 @@ static void ae7_post_dsp_asi_setup_ports(struct hda_codec *codec)
+@@ -8535,18 +8540,19 @@ static void ae7_post_dsp_asi_setup_ports(struct hda_codec *codec)
  	 * In the 8051's memory, this param is referred to as 'n2sid', which I
  	 * believe is 'node to streamID'. It seems to be a way to assign a
  	 * stream to a given HDA node.
@@ -79,7 +78,7 @@ index 73a65ed..9a81ebb 100644
  	 */
  
  	ca0113_mmio_gpio_set(codec, 0, 1);
-@@ -10200,6 +10206,8 @@ static void ca0132_config(struct hda_codec *codec)
+@@ -10586,6 +10592,8 @@ static void ca0132_config(struct hda_codec *codec)
  		/* SPDIF I/O */
  		spec->dig_out = 0x05;
  		spec->multiout.dig_out_nid = spec->dig_out;

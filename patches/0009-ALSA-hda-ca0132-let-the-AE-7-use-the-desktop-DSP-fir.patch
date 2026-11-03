@@ -1,4 +1,4 @@
-From 250732f46b2ae95af5e082844395a13c117085f4 Mon Sep 17 00:00:00 2001
+From 48d8a405bd8e69b75b58d6275808842be4534e8e Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Mon, 28 Sep 2026 19:48:22 -0400
 Subject: [PATCH 09/11] ALSA: hda/ca0132: let the AE-7 use the desktop DSP
@@ -11,17 +11,16 @@ counts, capture and the effects work as with ctefx.bin. Try
 ctefx-desktop.bin for the AE-7 as well, without a warning when it is
 missing, and log which firmware was loaded.
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01Woj4ae6LQ1dsYS3VESWMhw
+Assisted-by: Claude:claude-opus-5-5
 ---
  sound/hda/codecs/ca0132.c | 8 +++++---
  1 file changed, 5 insertions(+), 3 deletions(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index ab69001..dfb30e7 100644
+index cd9acce51..0c37e46c3 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
-@@ -9617,11 +9617,13 @@ static bool ca0132_download_dsp_images(struct hda_codec *codec)
+@@ -9999,11 +9999,13 @@ static bool ca0132_download_dsp_images(struct hda_codec *codec)
  	case QUIRK_SBZ:
  	case QUIRK_R3D:
  	case QUIRK_AE5:

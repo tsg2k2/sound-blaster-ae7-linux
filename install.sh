@@ -24,7 +24,7 @@ KVER=$(uname -r)
 
 command -v dkms >/dev/null || { echo "dkms is not installed (e.g. apt install dkms)"; exit 1; }
 [ -e /lib/modules/$KVER/build ] || { echo "kernel headers for $KVER are missing"; exit 1; }
-case "$KVER" in 7.2.*) ;; *) echo "note: this package only builds for 7.2.x kernels (running $KVER)";; esac
+case "$KVER" in 7.[23].*) ;; *) echo "note: this package only builds for 7.2.x and 7.3.x kernels (running $KVER)";; esac
 
 # Pick a compiler close to the one the kernel was built with.
 if [ -z "${CC:-}" ]; then

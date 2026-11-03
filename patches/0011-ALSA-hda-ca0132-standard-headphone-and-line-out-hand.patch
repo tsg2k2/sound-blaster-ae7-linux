@@ -1,4 +1,4 @@
-From 8834da00a7fad3dead3a1a3bb10abd82e1b942a7 Mon Sep 17 00:00:00 2001
+From 8fa813700b0498199b9f024eb2d2636e69958f08 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 13:30:48 -0400
 Subject: [PATCH 11/11] ALSA: hda/ca0132: standard headphone and line-out
@@ -72,17 +72,16 @@ Mark the front and center/LFE outs as having no presence detection, like
 the surround out, so the line out port is always offered and headphones
 take over only while they are plugged in.
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01Woj4ae6LQ1dsYS3VESWMhw
+Assisted-by: Claude:claude-opus-5-5
 ---
  sound/hda/codecs/ca0132.c | 260 +++++++++++++++++++++++++++++++++++++-
  1 file changed, 253 insertions(+), 7 deletions(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index 03da2ca..abae1a0 100644
+index 468b42338..f2d0c234d 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
-@@ -1153,6 +1153,9 @@ struct ca0132_spec {
+@@ -1156,6 +1156,9 @@ struct ca0132_spec {
  	unsigned char channel_cfg_val;
  	unsigned char speaker_range_val[2];
  	unsigned char mic_boost_enum_val;
@@ -92,7 +91,7 @@ index 03da2ca..abae1a0 100644
  	unsigned char smart_volume_setting;
  	unsigned char bass_redirection_val;
  	long bass_redirect_xover_freq;
-@@ -1338,13 +1341,13 @@ static const struct hda_pintbl r3di_pincfgs[] = {
+@@ -1348,13 +1351,13 @@ static const struct hda_pintbl r3di_pincfgs[] = {
  };
  
  static const struct hda_pintbl ae7_pincfgs[] = {
@@ -109,7 +108,7 @@ index 03da2ca..abae1a0 100644
  	{ 0x12, 0x01a170f0 },
  	{ 0x13, 0x908700f0 },
  	{ 0x18, 0x500000f0 },
-@@ -5028,7 +5031,7 @@ static void ca0132_set_out_node_pincfg(struct hda_codec *codec, hda_nid_t nid,
+@@ -5038,7 +5041,7 @@ static void ca0132_set_out_node_pincfg(struct hda_codec *codec, hda_nid_t nid,
   * will detect either headphone or lineout(SPEAKER_OUT) from jack detection.
   * It also adds the ability to auto-detect the front headphone port.
   */
@@ -118,7 +117,7 @@ index 03da2ca..abae1a0 100644
  {
  	struct ca0132_spec *spec = codec->spec;
  	unsigned int tmp, outfx_set;
-@@ -5180,6 +5183,101 @@ static int ca0132_alt_select_out(struct hda_codec *codec)
+@@ -5190,6 +5193,101 @@ static int ca0132_alt_select_out(struct hda_codec *codec)
  	return 0;
  }
  
@@ -220,7 +219,7 @@ index 03da2ca..abae1a0 100644
  static void ca0132_unsol_hp_delayed(struct work_struct *work)
  {
  	struct ca0132_spec *spec = container_of(
-@@ -5922,6 +6020,14 @@ static int ca0132_vnode_switch_set(struct snd_kcontrol *kcontrol,
+@@ -5932,6 +6030,14 @@ static int ca0132_vnode_switch_set(struct snd_kcontrol *kcontrol,
  	}
  
  	if (nid == VNID_HP_ASEL) {
@@ -235,7 +234,7 @@ index 03da2ca..abae1a0 100644
  		if (ca0132_use_alt_functions(spec))
  			ca0132_alt_select_out(codec);
  		else
-@@ -6329,6 +6435,9 @@ static int ca0132_alt_input_source_put(struct snd_kcontrol *kcontrol,
+@@ -6339,6 +6445,9 @@ static int ca0132_alt_input_source_put(struct snd_kcontrol *kcontrol,
  	if (sel >= items)
  		return 0;
  
@@ -245,7 +244,7 @@ index 03da2ca..abae1a0 100644
  	codec_dbg(codec, "ca0132_alt_input_select: sel=%d, preset=%s\n",
  		    sel, in_src_str[sel]);
  
-@@ -6374,6 +6483,10 @@ static int ca0132_alt_output_select_put(struct snd_kcontrol *kcontrol,
+@@ -6384,6 +6493,10 @@ static int ca0132_alt_output_select_put(struct snd_kcontrol *kcontrol,
  	if (sel >= items)
  		return 0;
  
@@ -256,7 +255,7 @@ index 03da2ca..abae1a0 100644
  	codec_dbg(codec, "ca0132_alt_output_select: sel=%d, preset=%s\n",
  		    sel, out_type_str[sel]);
  
-@@ -7098,9 +7211,19 @@ static int ca0132_alt_add_svm_enum(struct hda_codec *codec)
+@@ -7108,9 +7221,19 @@ static int ca0132_alt_add_svm_enum(struct hda_codec *codec)
   */
  static int ca0132_alt_add_output_enum(struct hda_codec *codec)
  {
@@ -276,7 +275,7 @@ index 03da2ca..abae1a0 100644
  	knew.info = ca0132_alt_output_select_get_info;
  	knew.get = ca0132_alt_output_select_get;
  	knew.put = ca0132_alt_output_select_put;
-@@ -7549,6 +7672,10 @@ static const char * const ca0132_alt_follower_pfxs[] = {
+@@ -7568,6 +7691,10 @@ static const char * const ca0132_alt_follower_pfxs[] = {
  	"Front", "Surround", "Center", "LFE", NULL,
  };
  
@@ -287,7 +286,7 @@ index 03da2ca..abae1a0 100644
  /*
   * Also need special channel map, because the default one is incorrect.
   * I think this has to do with the pin for rear surround being 0x11,
-@@ -7616,6 +7743,95 @@ static const struct snd_kcontrol_new ca0132_mixer[] = {
+@@ -7635,6 +7762,95 @@ static const struct snd_kcontrol_new ca0132_mixer[] = {
  	{ } /* end */
  };
  
@@ -383,7 +382,7 @@ index 03da2ca..abae1a0 100644
  /*
   * Desktop specific control mixer. Removes auto-detect for mic, and adds
   * surround controls. Also sets both the Front Playback and Capture Volume
-@@ -7639,6 +7855,27 @@ static const struct snd_kcontrol_new desktop_mixer[] = {
+@@ -7658,6 +7874,27 @@ static const struct snd_kcontrol_new desktop_mixer[] = {
  	{ } /* end */
  };
  
@@ -411,7 +410,7 @@ index 03da2ca..abae1a0 100644
  /*
   * Same as the Sound Blaster Z, except doesn't use the alt volume for capture
   * because it doesn't set decibel levels for the DSP for capture.
-@@ -7677,11 +7914,14 @@ static int ca0132_build_controls(struct hda_codec *codec)
+@@ -7696,11 +7933,14 @@ static int ca0132_build_controls(struct hda_codec *codec)
  	if (ca0132_use_alt_functions(spec)) {
  		snd_hda_set_vmaster_tlv(codec, spec->dacs[0], HDA_OUTPUT,
  					spec->tlv);
@@ -428,7 +427,7 @@ index 03da2ca..abae1a0 100644
  					    "Playback Switch",
  					    true, 0, &spec->vmaster_mute.sw_kctl);
  		if (err < 0)
-@@ -9862,6 +10102,12 @@ static void ca0132_init_chip(struct hda_codec *codec)
+@@ -10242,6 +10482,12 @@ static void ca0132_init_chip(struct hda_codec *codec)
  
  	spec->cur_mic_boost = 0;
  	spec->ae7_led_on = 1;
@@ -441,7 +440,7 @@ index 03da2ca..abae1a0 100644
  	spec->ae7_dac_vol[0] = AE7_DAC_VOL_DEFAULT;
  	spec->ae7_dac_vol[1] = AE7_DAC_VOL_DEFAULT;
  
-@@ -11132,7 +11378,7 @@ static int ca0132_codec_probe(struct hda_codec *codec,
+@@ -11517,7 +11763,7 @@ static int ca0132_codec_probe(struct hda_codec *codec,
  		snd_hda_codec_set_name(codec, "Sound BlasterX AE-5");
  		break;
  	case QUIRK_AE7:

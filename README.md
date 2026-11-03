@@ -5,7 +5,7 @@ subsystem `1102:0081`, CA0132 codec): a patched `snd-hda-codec-ca0132` driver
 packaged for DKMS. Since 7.2.6.18 PipeWire/PulseAudio's stock profile handles
 the card; no extra profile is needed.
 
-Tested on an AE-7 with Linux 7.2.6.
+Builds for Linux 7.2.x and 7.3.x; tested on an AE-7 with Linux 7.2.6.
 
 ## What you get
 
@@ -54,11 +54,15 @@ removes it.
 
 ## Requirements
 
-- A **7.2.x** kernel with its headers (`/lib/modules/$(uname -r)/build`).
-  `dkms/ca0132.c` is linux-stable v7.2.6 with the patches applied, so the DKMS
-  package only builds for 7.2.x kernels; other kernels keep their stock driver.
-  For other kernel versions, apply `patches/` to that kernel's
-  `sound/hda/codecs/ca0132.c` instead.
+- A **7.2.x or 7.3.x** kernel with its headers (`/lib/modules/$(uname -r)/build`).
+  `dkms/ca0132.c` is the ALSA development tree's driver (`for-next`) with the
+  patches applied. It also needs five private HDA headers that kernel header
+  packages don't ship; the copies in `dkms/` match 7.2 and 7.3, so the DKMS
+  package only builds for those kernels and others keep their stock driver.
+  Before allowing a newer kernel, run `tools/ae7-check-headers.sh v7.X.Y`: it
+  compares the copies with that kernel's headers and test-builds against it
+  when its headers are installed. For other kernel versions you can also apply
+  `patches/` to that kernel's `sound/hda/codecs/ca0132.c`.
 - `dkms`.
 - Secure Boot: DKMS signs the module with its enrolled MOK key, as for other
   DKMS modules (e.g. NVIDIA).
@@ -219,12 +223,12 @@ sudo ./uninstall.sh
 
 ## Upstream
 
-`patches/` is a `git format-patch` series against linux-stable v7.2.6
-(`sound/hda/codecs/ca0132.c`) intended for the ALSA list: 11 patches, each
-building on its own and clean under `checkpatch.pl --strict`, fixes first
-where possible, then the AE-7 features. Before sending, the commits need the
-sender's `Signed-off-by:` and the kernel's AI-assistance tag in place of the
-current co-author lines.
+`patches/` is a `git format-patch` series against the ALSA tree
+(`tiwai/sound.git` `for-next`, base commit in each patch) intended for the
+linux-sound list: 11 patches, each building on its own and clean under
+`checkpatch.pl --strict`, fixes first where possible, then the AE-7 features.
+The commits carry the kernel's `Assisted-by:` tag; the sender's
+`Signed-off-by:` is added when they are sent.
 
 ## License
 

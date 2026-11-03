@@ -1,4 +1,4 @@
-From d8beb4c80571026edc0be431e20f9a8637f91f76 Mon Sep 17 00:00:00 2001
+From 598949cfaa2eb05230dcb0b8924307eb1b0febe9 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 14:42:28 -0400
 Subject: [PATCH 02/11] ALSA: hda/ca0132: fix the initial effect state
@@ -37,17 +37,16 @@ non-zero levels by default, audibly processing all output.
 Start with every effect off, so the output is unprocessed until an
 effect is enabled. Saved mixer settings still override this.
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01Woj4ae6LQ1dsYS3VESWMhw
+Assisted-by: Claude:claude-opus-5-5
 ---
  sound/hda/codecs/ca0132.c | 110 +++++++++++++++++---------------------
  1 file changed, 48 insertions(+), 62 deletions(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index d03d59a..b243191 100644
+index 162c259fd..ca43d555a 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
-@@ -5745,7 +5745,7 @@ static int ca0132_alt_xbass_xover_slider_put(struct snd_kcontrol *kcontrol,
+@@ -5755,7 +5755,7 @@ static int ca0132_alt_xbass_xover_slider_put(struct snd_kcontrol *kcontrol,
  	else
  		ca0132_alt_slider_ctl_set(codec, nid, float_xbass_xover_lookup, idx);
  
@@ -56,7 +55,7 @@ index d03d59a..b243191 100644
  }
  
  static int ca0132_alt_effect_slider_put(struct snd_kcontrol *kcontrol,
-@@ -5767,7 +5767,7 @@ static int ca0132_alt_effect_slider_put(struct snd_kcontrol *kcontrol,
+@@ -5777,7 +5777,7 @@ static int ca0132_alt_effect_slider_put(struct snd_kcontrol *kcontrol,
  	idx = *valp;
  	ca0132_alt_slider_ctl_set(codec, nid, float_zero_to_one_lookup, idx);
  
@@ -65,7 +64,7 @@ index d03d59a..b243191 100644
  }
  
  
-@@ -8178,28 +8178,55 @@ static void ae7_post_dsp_asi_setup(struct hda_codec *codec)
+@@ -8202,28 +8202,55 @@ static void ae7_post_dsp_asi_setup(struct hda_codec *codec)
  }
  
  /*
@@ -131,7 +130,7 @@ index d03d59a..b243191 100644
  	/*remove DSP headroom*/
  	tmp = FLOAT_ZERO;
  	dspio_set_uint_param(codec, 0x96, 0x3C, tmp);
-@@ -8229,8 +8256,6 @@ static void r3d_setup_defaults(struct hda_codec *codec)
+@@ -8253,8 +8280,6 @@ static void r3d_setup_defaults(struct hda_codec *codec)
  {
  	struct ca0132_spec *spec = codec->spec;
  	unsigned int tmp;
@@ -140,7 +139,7 @@ index d03d59a..b243191 100644
  
  	if (spec->dsp_state != DSP_DOWNLOADED)
  		return;
-@@ -8260,15 +8285,7 @@ static void r3d_setup_defaults(struct hda_codec *codec)
+@@ -8284,15 +8309,7 @@ static void r3d_setup_defaults(struct hda_codec *codec)
  	}
  
  	/* Setup effect defaults */
@@ -157,7 +156,7 @@ index d03d59a..b243191 100644
  }
  
  /*
-@@ -8279,8 +8296,6 @@ static void sbz_setup_defaults(struct hda_codec *codec)
+@@ -8303,8 +8320,6 @@ static void sbz_setup_defaults(struct hda_codec *codec)
  {
  	struct ca0132_spec *spec = codec->spec;
  	unsigned int tmp;
@@ -166,7 +165,7 @@ index d03d59a..b243191 100644
  
  	if (spec->dsp_state != DSP_DOWNLOADED)
  		return;
-@@ -8313,15 +8328,7 @@ static void sbz_setup_defaults(struct hda_codec *codec)
+@@ -8337,15 +8352,7 @@ static void sbz_setup_defaults(struct hda_codec *codec)
  	ca0132_alt_dsp_initial_mic_setup(codec);
  
  	/* out, in effects + voicefx */
@@ -183,7 +182,7 @@ index d03d59a..b243191 100644
  
  	ca0132_alt_init_speaker_tuning(codec);
  }
-@@ -8333,8 +8340,6 @@ static void ae5_setup_defaults(struct hda_codec *codec)
+@@ -8716,8 +8723,6 @@ static void ae5_setup_defaults(struct hda_codec *codec)
  {
  	struct ca0132_spec *spec = codec->spec;
  	unsigned int tmp;
@@ -192,7 +191,7 @@ index d03d59a..b243191 100644
  
  	if (spec->dsp_state != DSP_DOWNLOADED)
  		return;
-@@ -8378,15 +8383,7 @@ static void ae5_setup_defaults(struct hda_codec *codec)
+@@ -8761,15 +8766,7 @@ static void ae5_setup_defaults(struct hda_codec *codec)
  	ae5_post_dsp_startup_data(codec);
  
  	/* out, in effects + voicefx */
@@ -209,7 +208,7 @@ index d03d59a..b243191 100644
  
  	ca0132_alt_init_speaker_tuning(codec);
  }
-@@ -8398,8 +8395,6 @@ static void ae7_setup_defaults(struct hda_codec *codec)
+@@ -8781,8 +8778,6 @@ static void ae7_setup_defaults(struct hda_codec *codec)
  {
  	struct ca0132_spec *spec = codec->spec;
  	unsigned int tmp;
@@ -218,7 +217,7 @@ index d03d59a..b243191 100644
  
  	if (spec->dsp_state != DSP_DOWNLOADED)
  		return;
-@@ -8461,15 +8456,7 @@ static void ae7_setup_defaults(struct hda_codec *codec)
+@@ -8844,15 +8839,7 @@ static void ae7_setup_defaults(struct hda_codec *codec)
  	ca0113_mmio_command_set_type2(codec, 0x48, 0x07, 0x80);
  
  	/* out, in effects + voicefx */
@@ -235,15 +234,15 @@ index d03d59a..b243191 100644
  
  	ca0132_alt_init_speaker_tuning(codec);
  }
-@@ -8755,7 +8742,6 @@ static void ca0132_init_chip(struct hda_codec *codec)
+@@ -9132,7 +9119,6 @@ static void ca0132_init_chip(struct hda_codec *codec)
  	struct ca0132_spec *spec = codec->spec;
  	int num_fx;
  	int i;
 -	unsigned int on;
  
  	mutex_init(&spec->chipio_mutex);
- 
-@@ -8791,13 +8777,13 @@ static void ca0132_init_chip(struct hda_codec *codec)
+ #if IS_ENABLED(CONFIG_SND_HDA_DSP_LOADER)
+@@ -9172,13 +9158,13 @@ static void ca0132_init_chip(struct hda_codec *codec)
  	}
  
  	/*

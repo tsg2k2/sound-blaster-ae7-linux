@@ -1,4 +1,4 @@
-From 064fbbf61a513480ffcfa451d63fbdfb8fde4628 Mon Sep 17 00:00:00 2001
+From c2d85f09db0568cd9b0a6bcb3876e5f5e984d4b0 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Mon, 28 Sep 2026 13:31:12 -0400
 Subject: [PATCH 07/11] ALSA: hda/ca0132: align the AE-7 DSP streams at
@@ -36,17 +36,16 @@ restarts. If playback is cleaned up while the DSP is being downloaded,
 forget the stream before returning early, so that no later Direct Mode
 switch uses it.
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01Woj4ae6LQ1dsYS3VESWMhw
+Assisted-by: Claude:claude-opus-5-5
 ---
  sound/hda/codecs/ca0132.c | 167 ++++++++++++++++++++++++++++++++++----
  1 file changed, 151 insertions(+), 16 deletions(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index 0902376..61103f5 100644
+index ca8ed00bb..21ad2ea37 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
-@@ -1171,6 +1171,12 @@ struct ca0132_spec {
+@@ -1174,6 +1174,12 @@ struct ca0132_spec {
  	/* Prepared playback stream (rate 0: none), for switching modes live */
  	unsigned int ae7_play_rate;
  	unsigned int ae7_play_channels;
@@ -59,7 +58,7 @@ index 0902376..61103f5 100644
  	/* serializes Direct Mode switching with playback prepare and cleanup */
  	struct mutex ae7_direct_mutex;
  	/* Speaker calibration, see CALIB_CHANNELS */
-@@ -3980,6 +3986,11 @@ static int ca0132_playback_pcm_open(struct hda_pcm_stream *hinfo,
+@@ -3990,6 +3996,11 @@ static int ca0132_playback_pcm_open(struct hda_pcm_stream *hinfo,
  					  &ae7_direct_rate_list);
  }
  
@@ -71,7 +70,7 @@ index 0902376..61103f5 100644
  static int ca0132_playback_pcm_prepare(struct hda_pcm_stream *hinfo,
  			struct hda_codec *codec,
  			unsigned int stream_tag,
-@@ -3988,25 +3999,39 @@ static int ca0132_playback_pcm_prepare(struct hda_pcm_stream *hinfo,
+@@ -3998,25 +4009,39 @@ static int ca0132_playback_pcm_prepare(struct hda_pcm_stream *hinfo,
  {
  	struct ca0132_spec *spec = codec->spec;
  
@@ -127,7 +126,7 @@ index 0902376..61103f5 100644
  
  	return 0;
  }
-@@ -4017,6 +4042,17 @@ static int ca0132_playback_pcm_cleanup(struct hda_pcm_stream *hinfo,
+@@ -4027,6 +4052,17 @@ static int ca0132_playback_pcm_cleanup(struct hda_pcm_stream *hinfo,
  {
  	struct ca0132_spec *spec = codec->spec;
  
@@ -145,7 +144,7 @@ index 0902376..61103f5 100644
  	if (spec->dsp_state == DSP_DOWNLOADING)
  		return 0;
  
-@@ -4031,6 +4067,7 @@ static int ca0132_playback_pcm_cleanup(struct hda_pcm_stream *hinfo,
+@@ -4041,6 +4077,7 @@ static int ca0132_playback_pcm_cleanup(struct hda_pcm_stream *hinfo,
  	if (ca0132_quirk(spec) == QUIRK_AE7) {
  		guard(mutex)(&spec->ae7_direct_mutex);
  		spec->ae7_play_rate = 0;
@@ -153,7 +152,7 @@ index 0902376..61103f5 100644
  		if (spec->ae7_direct_streaming)
  			ae7_direct_stop(codec);
  	}
-@@ -8944,6 +8981,86 @@ static void ae7_stream_off_no_mutex(struct hda_codec *codec,
+@@ -8968,6 +9005,86 @@ static void ae7_stream_off_no_mutex(struct hda_codec *codec,
  		chipio_set_stream_control(codec, stream, 0);
  }
  
@@ -240,7 +239,7 @@ index 0902376..61103f5 100644
  static void ae7_direct_set_routing(struct hda_codec *codec, bool direct)
  {
  	struct ca0132_spec *spec = codec->spec;
-@@ -9103,7 +9220,21 @@ static int ae7_direct_set(struct hda_codec *codec, bool on)
+@@ -9127,7 +9244,21 @@ static int ae7_direct_set(struct hda_codec *codec, bool on)
  		ae7_direct_stop(codec);
  	spec->ae7_direct = on;
  	spec->ae7_direct_rate = 0;
@@ -262,7 +261,7 @@ index 0902376..61103f5 100644
  	if (on && rate)
  		ae7_direct_start(codec, rate, channels);
  	ae7_dac_volume_update(codec);
-@@ -9393,6 +9524,7 @@ static void ae7_setup_defaults(struct hda_codec *codec)
+@@ -9776,6 +9907,7 @@ static void ae7_setup_defaults(struct hda_codec *codec)
  
  	/* The DSP setup above restored the DSP routing and 96 kHz clock. */
  	spec->ae7_direct_rate = 0;
@@ -270,7 +269,7 @@ index 0902376..61103f5 100644
  	if (spec->ae7_direct)
  		ae7_direct_set_routing(codec, true);
  	ca0113_mmio_command_set_type2(codec, 0x48, 0x07, 0x80);
-@@ -10547,6 +10679,7 @@ static void ca0132_free(struct hda_codec *codec)
+@@ -10928,6 +11060,7 @@ static void ca0132_free(struct hda_codec *codec)
  	struct ca0132_spec *spec = codec->spec;
  
  	cancel_delayed_work_sync(&spec->unsol_hp_work);
@@ -278,7 +277,7 @@ index 0902376..61103f5 100644
  	snd_hda_power_up(codec);
  	switch (ca0132_quirk(spec)) {
  	case QUIRK_SBZ:
-@@ -11022,6 +11155,7 @@ static int ca0132_codec_probe(struct hda_codec *codec,
+@@ -11408,6 +11541,7 @@ static int ca0132_codec_probe(struct hda_codec *codec,
  	spec->base_exit_verbs = ca0132_base_exit_verbs;
  
  	INIT_DELAYED_WORK(&spec->unsol_hp_work, ca0132_unsol_hp_delayed);
@@ -286,7 +285,7 @@ index 0902376..61103f5 100644
  
  	ca0132_init_chip(codec);
  
-@@ -11094,6 +11228,7 @@ static int ca0132_codec_suspend(struct hda_codec *codec)
+@@ -11480,6 +11614,7 @@ static int ca0132_codec_suspend(struct hda_codec *codec)
  		return 0;
  
  	cancel_delayed_work_sync(&spec->unsol_hp_work);
