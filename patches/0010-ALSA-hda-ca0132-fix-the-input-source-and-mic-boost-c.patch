@@ -1,4 +1,4 @@
-From 05fb0aae456acb28dada3adb496eac9e88e4dbd7 Mon Sep 17 00:00:00 2001
+From 80f22868fc705832aa3b38c7fde299d0712f5cbd Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:45:01 -0400
 Subject: [PATCH 10/11] ALSA: hda/ca0132: fix the input source and mic boost
@@ -13,7 +13,7 @@ selecting it silently does nothing.
 
 Report only the two items the AE-7 accepts.
 
-Make Mic Boost a volume limited to the amplifier range:
+Make the AE-7 Mic Boost a volume limited to the amplifier range:
 
 Mic Boost is the input amplifier of the rear mic pin, exposed as a
 4-item enum (0/10/20/30 dB) named "Mic Boost Capture Switch". On the
@@ -23,64 +23,65 @@ item writes a step the hardware does not have.
 The enum also hides the boost from userspace mixers: PipeWire and
 PulseAudio can only use a "Mic Boost" volume as part of the input gain.
 
-Expose it as "Mic Boost Capture Volume" with the step count and dB scale
-taken from the pin amplifier capabilities, as the generic HDA driver
-does, and set both channels of the stereo amplifier; the old code only
-updated channel 0, so a stereo source was boosted on the left only. The
-existing behaviour of not boosting line in is kept. A saved value for
-the old enum is not restored once.
+On the AE-7, expose it as "Mic Boost Capture Volume" with the step count
+and dB scale taken from the pin amplifier capabilities, as the generic
+HDA driver does; the other cards keep the enum. A saved value for the
+old enum is not restored once on the AE-7.
 
-Use standard names for the input sources:
+Set both channels of the stereo amplifier when applying the boost, on
+all cards: the old code only updated channel 0, so a stereo source was
+boosted on the left only.
+
+Use standard names for the AE-7 input sources:
 
 The "Input Source" items were "Microphone", "Line In" and "Front
-Microphone", which no user space mapping knows. Use the standard source
-names from the control naming conventions, "Mic", "Line" and "Front Mic",
-so that PipeWire/PulseAudio's alsa-card-profile maps them to its regular
-input ports.
+Microphone", which no user space mapping knows. On the AE-7 use the
+standard source names from the control naming conventions, "Mic" and
+"Line", so that PipeWire/PulseAudio's alsa-card-profile maps them to its
+regular input ports; the other cards keep their names.
 
-Saved mixer states that stored the old item names fall back to the first
-source once.
+Saved AE-7 mixer states that stored the old item names fall back to the
+first source once.
 
 Make the AE-7 line source a real line input:
 
 The AE-7's rear Mic-in/Line-in jack is "software selectable" between mic
 and line: mic mode is pin 0x12 with 80% mic bias and DSP input mode 3.0,
 line mode the same pin without bias and DSP input mode 0.0, both with
-region2 switch 0x28 left at 0x00. The driver's "Line" source on the
-AE-7 instead set switch 0x28, which has no effect on the AE-7 (the AE-5
-uses it for another input), kept the mic bias and set mic mode, so it
+region2 switch 0x28 left alone. The driver's "Line" source on the AE-7
+instead set switch 0x28, which has no effect on the AE-7 (the AE-5 uses
+it for another input), kept the mic bias and set mic mode, so it
 recorded the microphone like the "Mic" source.
 
 For "Line" turn the jack's mic bias off, use DSP input mode 0.0 and
-leave 0x28 alone; for "Mic" set the 80% bias again. Also clear the mic
-boost on both channels of the amplifier for "Line", not just the left
-one.
+leave 0x28 alone (for "Mic" too); for "Mic" set the 80% bias again. Also
+clear the mic boost on both channels of the amplifier for "Line", not
+just the left one.
 
 Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
- sound/hda/codecs/ca0132.c | 110 +++++++++++++++++++++-----------------
- 1 file changed, 62 insertions(+), 48 deletions(-)
+ sound/hda/codecs/ca0132.c | 130 ++++++++++++++++++++++++++++++++------
+ 1 file changed, 111 insertions(+), 19 deletions(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index 0c37e46c3..468b42338 100644
+index 507aed556..fb193d618 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
-@@ -97,7 +97,12 @@ enum {
- };
+@@ -99,6 +99,12 @@ enum {
  
  /* Strings for Input Source Enum Control */
--static const char *const in_src_str[3] = { "Microphone", "Line In", "Front Microphone" };
+ static const char *const in_src_str[3] = { "Microphone", "Line In", "Front Microphone" };
 +/*
-+ * Input source names, following the ALSA control name conventions
++ * On the AE-7 the names follow the ALSA control name conventions
 + * (Documentation/sound/designs/control-names.rst), so that user space such
 + * as PipeWire's alsa-card-profile maps them to its standard input ports.
 + */
-+static const char *const in_src_str[3] = { "Mic", "Line", "Front Mic" };
++static const char *const ae7_in_src_str[2] = { "Mic", "Line" };
  #define IN_SRC_NUM_OF_INPUTS 3
  enum {
  	REAR_MIC,
-@@ -5372,6 +5377,15 @@ static int ca0132_select_mic(struct hda_codec *codec)
+@@ -5432,6 +5438,18 @@ static int ca0132_select_mic(struct hda_codec *codec)
   * The front mic has no jack-detection, so the only way to switch to it
   * is to do it manually in alsamixer.
   */
@@ -90,21 +91,25 @@ index 0c37e46c3..468b42338 100644
 + */
 +static void ae7_mic_jack_set(struct hda_codec *codec, bool mic)
 +{
-+	snd_hda_set_pin_ctl_cache(codec, 0x12, mic ? PIN_VREF80 : PIN_IN);
++	struct ca0132_spec *spec = codec->spec;
++
++	snd_hda_set_pin_ctl_cache(codec, spec->input_pins[0],
++				  mic ? PIN_VREF80 : PIN_IN);
 +}
 +
  static int ca0132_alt_select_in(struct hda_codec *codec)
  {
  	struct ca0132_spec *spec = codec->spec;
-@@ -5407,6 +5421,7 @@ static int ca0132_alt_select_in(struct hda_codec *codec)
+@@ -5466,7 +5484,7 @@ static int ca0132_alt_select_in(struct hda_codec *codec)
+ 			tmp = FLOAT_THREE;
  			break;
  		case QUIRK_AE7:
- 			ca0113_mmio_command_set(codec, 0x30, 0x28, 0x00);
+-			ca0113_mmio_command_set(codec, 0x30, 0x28, 0x00);
 +			ae7_mic_jack_set(codec, true);
  			tmp = FLOAT_THREE;
  			chipio_set_conn_rate(codec, MEM_CONNID_MICIN2,
  					SR_96_000);
-@@ -5447,7 +5462,7 @@ static int ca0132_alt_select_in(struct hda_codec *codec)
+@@ -5507,7 +5525,7 @@ static int ca0132_alt_select_in(struct hda_codec *codec)
  		ca0132_alt_mic_boost_set(codec, spec->mic_boost_enum_val);
  		break;
  	case REAR_LINE_IN:
@@ -113,7 +118,7 @@ index 0c37e46c3..468b42338 100644
  		switch (ca0132_quirk(spec)) {
  		case QUIRK_SBZ:
  		case QUIRK_R3D:
-@@ -5460,12 +5475,14 @@ static int ca0132_alt_select_in(struct hda_codec *codec)
+@@ -5520,12 +5538,13 @@ static int ca0132_alt_select_in(struct hda_codec *codec)
  			ca0113_mmio_command_set(codec, 0x30, 0x28, 0x00);
  			break;
  		case QUIRK_AE7:
@@ -129,12 +134,11 @@ index 0c37e46c3..468b42338 100644
 +			 * 0.0 (set below). The region2 switch 0x28 that the
 +			 * AE-5 uses here has no effect on the AE-7.
 +			 */
-+			ca0113_mmio_command_set(codec, 0x30, 0x28, 0x00);
 +			ae7_mic_jack_set(codec, false);
  			break;
  		default:
  			break;
-@@ -5476,10 +5493,7 @@ static int ca0132_alt_select_in(struct hda_codec *codec)
+@@ -5536,10 +5555,7 @@ static int ca0132_alt_select_in(struct hda_codec *codec)
  		if (ca0132_quirk(spec) == QUIRK_R3DI)
  			chipio_set_conn_rate(codec, 0x0F, SR_96_000);
  
@@ -146,7 +150,7 @@ index 0c37e46c3..468b42338 100644
  		dspio_set_uint_param(codec, 0x80, 0x00, tmp);
  
  		switch (ca0132_quirk(spec)) {
-@@ -5786,8 +5800,8 @@ static int ca0132_alt_mic_boost_set(struct hda_codec *codec, long val)
+@@ -5846,8 +5862,8 @@ static int ca0132_alt_mic_boost_set(struct hda_codec *codec, long val)
  	struct ca0132_spec *spec = codec->spec;
  	int ret = 0;
  
@@ -157,89 +161,75 @@ index 0c37e46c3..468b42338 100644
  	return ret;
  }
  
-@@ -6117,28 +6131,18 @@ static int ca0132_alt_effect_slider_put(struct snd_kcontrol *kcontrol,
+@@ -6233,6 +6249,54 @@ static int ca0132_alt_mic_boost_put(struct snd_kcontrol *kcontrol,
+ 	return 1;
+ }
  
- 
- /*
-- * Mic Boost Enum for alternative ca0132 codecs. I didn't like that the original
-- * only has off or full 30 dB, and didn't like making a volume slider that has
-- * traditional 0-100 in alsamixer that goes in big steps. I like enum better.
-+ * Mic Boost for alternative ca0132 codecs: the input amplifier of the rear
-+ * mic pin, as a volume in 10 dB steps. The range comes from the pin's
-+ * amplifier capabilities (0 to 20 dB on the AE-7). No boost is applied
-+ * while the input is set to line in.
-  */
--#define MIC_BOOST_NUM_OF_STEPS 4
--#define MIC_BOOST_ENUM_MAX_STRLEN 10
--
--static int ca0132_alt_mic_boost_info(struct snd_kcontrol *kcontrol,
--				 struct snd_ctl_elem_info *uinfo)
-+static int ca0132_alt_mic_boost_max(struct hda_codec *codec)
- {
--	const char *sfx = "dB";
--	char namestr[SNDRV_CTL_ELEM_ID_NAME_MAXLEN];
++/*
++ * On the AE-7, Mic Boost is instead a volume in 10 dB steps, limited to the
++ * range of the rear mic pin's input amplifier (0 to 20 dB), which
++ * PipeWire/PulseAudio can use as part of the input gain. No boost is
++ * applied while the input is set to line in.
++ */
++static int ae7_mic_boost_max(struct hda_codec *codec)
++{
 +	struct ca0132_spec *spec = codec->spec;
 +	unsigned int caps = query_amp_caps(codec, spec->input_pins[0],
 +					   HDA_INPUT);
- 
--	uinfo->type = SNDRV_CTL_ELEM_TYPE_ENUMERATED;
--	uinfo->count = 1;
--	uinfo->value.enumerated.items = MIC_BOOST_NUM_OF_STEPS;
--	if (uinfo->value.enumerated.item >= MIC_BOOST_NUM_OF_STEPS)
--		uinfo->value.enumerated.item = MIC_BOOST_NUM_OF_STEPS - 1;
--	snprintf(namestr, sizeof(namestr), "%d %s",
--		 (uinfo->value.enumerated.item * 10), sfx);
--	strscpy(uinfo->value.enumerated.name, namestr);
--	return 0;
++
 +	return (caps & AC_AMPCAP_NUM_STEPS) >> AC_AMPCAP_NUM_STEPS_SHIFT;
- }
- 
- static int ca0132_alt_mic_boost_get(struct snd_kcontrol *kcontrol,
-@@ -6147,7 +6151,7 @@ static int ca0132_alt_mic_boost_get(struct snd_kcontrol *kcontrol,
- 	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
- 	struct ca0132_spec *spec = codec->spec;
- 
--	ucontrol->value.enumerated.item[0] = spec->mic_boost_enum_val;
++}
++
++static int ae7_mic_boost_get(struct snd_kcontrol *kcontrol,
++			     struct snd_ctl_elem_value *ucontrol)
++{
++	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
++	struct ca0132_spec *spec = codec->spec;
++
 +	ucontrol->value.integer.value[0] = spec->mic_boost_enum_val;
- 	return 0;
- }
- 
-@@ -6156,17 +6160,18 @@ static int ca0132_alt_mic_boost_put(struct snd_kcontrol *kcontrol,
- {
- 	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
- 	struct ca0132_spec *spec = codec->spec;
--	int sel = ucontrol->value.enumerated.item[0];
--	unsigned int items = MIC_BOOST_NUM_OF_STEPS;
++	return 0;
++}
++
++static int ae7_mic_boost_put(struct snd_kcontrol *kcontrol,
++			     struct snd_ctl_elem_value *ucontrol)
++{
++	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
++	struct ca0132_spec *spec = codec->spec;
 +	long val = ucontrol->value.integer.value[0];
- 
--	if (sel >= items)
-+	if (val < 0 || val > ca0132_alt_mic_boost_max(codec))
++
++	if (val < 0 || val > ae7_mic_boost_max(codec))
 +		return -EINVAL;
 +	if (val == spec->mic_boost_enum_val)
- 		return 0;
- 
--	codec_dbg(codec, "ca0132_alt_mic_boost: boost=%d\n",
--		    sel);
-+	codec_dbg(codec, "ca0132_alt_mic_boost: boost=%ld\n", val);
- 
--	spec->mic_boost_enum_val = sel;
++		return 0;
++
++	codec_dbg(codec, "ae7_mic_boost: boost=%ld\n", val);
++
 +	spec->mic_boost_enum_val = val;
- 
++
 +	CLASS(snd_hda_power, pm)(codec);
- 	if (spec->in_enum_val != REAR_LINE_IN)
- 		ca0132_alt_mic_boost_set(codec, spec->mic_boost_enum_val);
- 
-@@ -6288,11 +6293,19 @@ static int ae5_sound_filter_put(struct snd_kcontrol *kcontrol,
++	if (spec->in_enum_val != REAR_LINE_IN)
++		ca0132_alt_mic_boost_set(codec, spec->mic_boost_enum_val);
++
++	return 1;
++}
++
+ /*
+  * Sound BlasterX AE-5 Headphone Gain Controls.
+  */
+@@ -6348,13 +6412,24 @@ static int ae5_sound_filter_put(struct snd_kcontrol *kcontrol,
  static int ca0132_alt_input_source_info(struct snd_kcontrol *kcontrol,
  				 struct snd_ctl_elem_info *uinfo)
  {
 +	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
 +	struct ca0132_spec *spec = codec->spec;
++	const char *const *names = in_src_str;
 +	unsigned int items = IN_SRC_NUM_OF_INPUTS;
 +
 +	/* The AE-7 has no front microphone, see ca0132_alt_input_source_put. */
-+	if (ca0132_quirk(spec) == QUIRK_AE7)
-+		items = 2;
++	if (ca0132_quirk(spec) == QUIRK_AE7) {
++		names = ae7_in_src_str;
++		items = ARRAY_SIZE(ae7_in_src_str);
++	}
 +
  	uinfo->type = SNDRV_CTL_ELEM_TYPE_ENUMERATED;
  	uinfo->count = 1;
@@ -250,30 +240,44 @@ index 0c37e46c3..468b42338 100644
 +	if (uinfo->value.enumerated.item >= items)
 +		uinfo->value.enumerated.item = items - 1;
  	strscpy(uinfo->value.enumerated.name,
- 			in_src_str[uinfo->value.enumerated.item]);
+-			in_src_str[uinfo->value.enumerated.item]);
++		names[uinfo->value.enumerated.item]);
  	return 0;
-@@ -7205,15 +7218,16 @@ static int ca0132_alt_add_input_enum(struct hda_codec *codec)
-  */
- static int ca0132_alt_add_mic_boost_enum(struct hda_codec *codec)
- {
+ }
+ 
+@@ -7292,6 +7367,20 @@ static int ca0132_alt_add_mic_boost_enum(struct hda_codec *codec)
+ 
+ }
+ 
++/* The info and dB range come from the pin amplifier capabilities. */
++static int ae7_add_mic_boost_volume(struct hda_codec *codec)
++{
 +	struct ca0132_spec *spec = codec->spec;
-+	/* info and dB range come from the pin amplifier capabilities */
- 	struct snd_kcontrol_new knew =
--		HDA_CODEC_MUTE_MONO("Mic Boost Capture Switch",
--				    MIC_BOOST_ENUM, 1, 0, HDA_INPUT);
--	knew.info = ca0132_alt_mic_boost_info;
++	struct snd_kcontrol_new knew =
 +		HDA_CODEC_VOLUME_MONO("Mic Boost Capture Volume",
 +				      spec->input_pins[0], 1, 0, HDA_INPUT);
 +
- 	knew.get = ca0132_alt_mic_boost_get;
- 	knew.put = ca0132_alt_mic_boost_put;
- 	return snd_hda_ctl_add(codec, MIC_BOOST_ENUM,
--				snd_ctl_new1(&knew, codec));
--
++	knew.get = ae7_mic_boost_get;
++	knew.put = ae7_mic_boost_put;
++	return snd_hda_ctl_add(codec, MIC_BOOST_ENUM,
 +			       snd_ctl_new1(&knew, codec));
- }
- 
++}
++
  #if IS_ENABLED(CONFIG_SND_HDA_DSP_LOADER)
+ static int ae5_add_strip_controls(struct hda_codec *codec);
+ #else
+@@ -7869,7 +7958,10 @@ static int ca0132_build_controls(struct hda_codec *codec)
+ 		err = ca0132_alt_add_bass_redirection_switch(codec);
+ 		if (err < 0)
+ 			return err;
+-		err = ca0132_alt_add_mic_boost_enum(codec);
++		if (ca0132_quirk(spec) == QUIRK_AE7)
++			err = ae7_add_mic_boost_volume(codec);
++		else
++			err = ca0132_alt_add_mic_boost_enum(codec);
+ 		if (err < 0)
+ 			return err;
+ 		/*
 -- 
 2.43.0
 

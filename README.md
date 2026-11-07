@@ -13,10 +13,10 @@ Builds for Linux 7.2.x and 7.3.x; tested on an AE-7 with Linux 7.2.6.
 
 | Change | Control / effect |
 |---|---|
-| On-card LED on/off (white LEDs, CA0113 GPIO 1) | `AE-7: LED` |
+| On-card LED on/off (white LEDs, CA0113 GPIO 1) | `AE-7: LED Switch` |
 | AE-7 names for the AE-5 style controls | `AE-7: Headphone Gain`, `AE-7: Sound Filter` |
 | Hardware DAC attenuator, -89.5 to 0 dB in 0.5 dB steps (default -2 dB, as before) | `AE-7: DAC Playback Volume` |
-| Speaker calibration per channel (FL FR C LFE RL RR) | `Speaker Calibration Playback Volume` (-20..+20 dB), `Speaker Calibration Invert Playback Switch`, `Speaker Calibration Delay (us)` (0-15000) |
+| Speaker calibration per channel (FL FR C LFE RL RR) | `Speaker Calibration Playback Volume` (-20..+20 dB), `Speaker Calibration Invert Playback Switch`, `Speaker Calibration Delay` (0-15000) |
 | Rear headphone jack reported as a headphone jack | `Headphone Jack` (was `Line Jack`) |
 | Mic boost as a dB volume, limited to what the amplifier has (0-20 dB), both channels | `Mic Boost Capture Volume` (was a 0-30 dB enum `Mic Boost Capture Switch`) |
 | The rear Mic-in/Line-in jack's **line mode** works: `Input Source` = `Line` turns the mic bias off and switches the DSP to line input (the old `Line In` item kept the jack in mic mode) | `Input Source` |
@@ -104,7 +104,7 @@ rates and beeps), `tools/ae7-dsp-distortion-test.sh` and
 ```sh
 amixer -c <card> cset name='AE-7: Output Select' Headphone  # outside PipeWire
 amixer -c <card> cset name='AE-7: Headphone Gain' 2      # High, for 150-600 ohm headphones
-amixer -c <card> cset name='AE-7: LED' off
+amixer -c <card> cset name='AE-7: LED Switch' off
 alsamixer -c <card>                                      # F5 shows every control
 ```
 

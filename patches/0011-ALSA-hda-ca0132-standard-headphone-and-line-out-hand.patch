@@ -1,4 +1,4 @@
-From 8b9709bb6ab338642775b9edd1bf98e028745760 Mon Sep 17 00:00:00 2001
+From daedff54454217e3cc62c93d43597a9590bc15df Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 13:30:48 -0400
 Subject: [PATCH 11/11] ALSA: hda/ca0132: standard headphone and line-out
@@ -24,7 +24,11 @@ headphone gain relays and rewrites DAC registers. The DSP is muted around
 this, but in Direct Mode the DSP is not in the playback path, so the DAC
 kept playing into the switching relays and the headphones clicked. Mute
 the DAC's attenuators (they ramp) for the switch, give the relays time to
-settle, then restore the volume.
+settle, then restore the volume. Selecting the output already in use
+again (on resume, or for Play Enhancement) rewrites the same values and
+skips the mute and the waits. Output selection on the AE-7 is serialized
+with a mutex, as it runs from control puts, the jack work and the
+switches' work item below.
 
 Standard headphone and line-out controls for the AE-7:
 
@@ -41,10 +45,14 @@ line outs and new "Headphone Playback Volume/Switch" for the headphones.
 The DSP's output volume (and in Direct Mode the DAC's) gets the values of
 the output in use. The switches also select the output the way the
 standard paths use them: only Headphone on selects the headphones, only
-Front on the speakers; both off (mute) or both on (a transition) keep the
-current output, and with HP/Speaker auto-detect on the jack decides.
-Headphone is a follower of the Master controls. Rename the AE-7's
-selector to "AE-7: Output Select" so the standard paths leave it alone.
+Front on the speakers; both off (mute) or both on keep the current
+output, and with HP/Speaker auto-detect on the jack decides. As the
+switches are written one after the other, by a path switch as well as by
+the Master switch's followers (which pass through "only Front on" on the
+way from both off to both on), they are evaluated from a work item once
+they have settled rather than on every write. Headphone is a follower of
+the Master controls. Rename the AE-7's selector to "AE-7: Output Select"
+so the standard paths leave it alone.
 
 Don't redo the output and input selection needlessly:
 
@@ -57,7 +65,8 @@ switched to the stored manual selection, which is still the default
 switched to speakers and back to headphones at every boot.
 
 Return without doing anything when the selection does not change, and
-keep the output in use when auto-detect is turned off.
+on the AE-7 keep the output in use when auto-detect is turned off, which
+becomes the manual selection.
 
 AE-7: don't use presence detection on the line outs:
 
@@ -75,14 +84,14 @@ take over only while they are plugged in.
 Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
- sound/hda/codecs/ca0132.c | 260 +++++++++++++++++++++++++++++++++++++-
- 1 file changed, 253 insertions(+), 7 deletions(-)
+ sound/hda/codecs/ca0132.c | 323 ++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 312 insertions(+), 11 deletions(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index 468b42338..f2d0c234d 100644
+index fb193d618..10fc6bfc7 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
-@@ -1156,6 +1156,9 @@ struct ca0132_spec {
+@@ -1159,6 +1159,9 @@ struct ca0132_spec {
  	unsigned char channel_cfg_val;
  	unsigned char speaker_range_val[2];
  	unsigned char mic_boost_enum_val;
@@ -92,7 +101,18 @@ index 468b42338..f2d0c234d 100644
  	unsigned char smart_volume_setting;
  	unsigned char bass_redirection_val;
  	long bass_redirect_xover_freq;
-@@ -1348,13 +1351,13 @@ static const struct hda_pintbl r3di_pincfgs[] = {
+@@ -1189,6 +1192,10 @@ struct ca0132_spec {
+ 	struct snd_pcm_substream *ae7_substream;
+ 	struct delayed_work ae7_prime_work;
+ 	unsigned int ae7_prime_tries;
++	/* the per-output switches are evaluated once they have settled */
++	struct delayed_work ae7_route_work;
++	/* serializes output selection */
++	struct mutex ae7_out_mutex;
+ 	/* serializes Direct Mode switching with playback prepare and cleanup */
+ 	struct mutex ae7_direct_mutex;
+ 	/* 0 dB step of the output volume, see ae7_limit_dac_volume() */
+@@ -1354,13 +1361,13 @@ static const struct hda_pintbl r3di_pincfgs[] = {
  };
  
  static const struct hda_pintbl ae7_pincfgs[] = {
@@ -109,7 +129,7 @@ index 468b42338..f2d0c234d 100644
  	{ 0x12, 0x01a170f0 },
  	{ 0x13, 0x908700f0 },
  	{ 0x18, 0x500000f0 },
-@@ -5038,7 +5041,7 @@ static void ca0132_set_out_node_pincfg(struct hda_codec *codec, hda_nid_t nid,
+@@ -5099,7 +5106,7 @@ static void ca0132_set_out_node_pincfg(struct hda_codec *codec, hda_nid_t nid,
   * will detect either headphone or lineout(SPEAKER_OUT) from jack detection.
   * It also adds the ability to auto-detect the front headphone port.
   */
@@ -118,7 +138,7 @@ index 468b42338..f2d0c234d 100644
  {
  	struct ca0132_spec *spec = codec->spec;
  	unsigned int tmp, outfx_set;
-@@ -5190,6 +5193,101 @@ static int ca0132_alt_select_out(struct hda_codec *codec)
+@@ -5251,6 +5258,140 @@ static int ca0132_alt_select_out(struct hda_codec *codec)
  	return 0;
  }
  
@@ -138,22 +158,18 @@ index 468b42338..f2d0c234d 100644
 +static void ae7_out_apply(struct hda_codec *codec)
 +{
 +	struct ca0132_spec *spec = codec->spec;
-+	unsigned int o = spec->cur_out_type, ch;
++	unsigned int o = spec->cur_out_type, ch, val;
 +
++	spec->vnode_lvol[VNID_SPK - VNODE_START_NID] = spec->ae7_out_vol[o][0];
++	spec->vnode_rvol[VNID_SPK - VNODE_START_NID] = spec->ae7_out_vol[o][1];
++	spec->vnode_lswitch[VNID_SPK - VNODE_START_NID] = spec->ae7_out_sw[o][0];
++	spec->vnode_rswitch[VNID_SPK - VNODE_START_NID] = spec->ae7_out_sw[o][1];
 +	for (ch = 0; ch < 2; ch++) {
-+		if (ch)
-+			spec->vnode_rvol[VNID_SPK - VNODE_START_NID] = spec->ae7_out_vol[o][1];
-+		else
-+			spec->vnode_lvol[VNID_SPK - VNODE_START_NID] = spec->ae7_out_vol[o][0];
-+		if (ch)
-+			spec->vnode_rswitch[VNID_SPK - VNODE_START_NID] = spec->ae7_out_sw[o][1];
-+		else
-+			spec->vnode_lswitch[VNID_SPK - VNODE_START_NID] = spec->ae7_out_sw[o][0];
-+		snd_hda_codec_amp_update(codec, 0x02, ch, HDA_OUTPUT, 0,
-+					 HDA_AMP_VOLMASK, spec->ae7_out_vol[o][ch]);
-+		snd_hda_codec_amp_update(codec, spec->shared_out_nid, ch,
-+					 HDA_OUTPUT, 0, HDA_AMP_MUTE,
-+					 spec->ae7_out_sw[o][ch] ? 0 : HDA_AMP_MUTE);
++		val = spec->ae7_out_vol[o][ch];
++		if (!spec->ae7_out_sw[o][ch])
++			val |= HDA_AMP_MUTE;
++		snd_hda_codec_amp_update(codec, spec->dacs[0], ch, HDA_OUTPUT, 0,
++					 HDA_AMP_VOLMASK | HDA_AMP_MUTE, val);
 +	}
 +	if (spec->dsp_state == DSP_DOWNLOADED)
 +		ca0132_alt_dsp_volume_put(codec, VNID_SPK);
@@ -161,13 +177,30 @@ index 468b42338..f2d0c234d 100644
 +		ae7_dac_volume_update(codec);
 +}
 +
++static void ae7_notify_output_select(struct hda_codec *codec)
++{
++	struct snd_kcontrol *kctl = snd_hda_find_mixer_ctl(codec,
++							   AE7_OUTPUT_SELECT);
++
++	if (kctl)
++		snd_ctl_notify(codec->card, SNDRV_CTL_EVENT_MASK_VALUE,
++			       &kctl->id);
++}
++
 +/*
 + * Switching outputs with the per-output switches, as PipeWire/PulseAudio's
 + * standard headphone and line-out paths do: headphones when only Headphone
-+ * is on, speakers when only Front is on. Both off is a mute and both on a
-+ * transition, so neither changes the output. With HP/Speaker auto-detect
-+ * on, the jack decides.
++ * is on, speakers when only Front is on. Both off is a mute and both on
++ * keeps the output, so neither switches. With HP/Speaker auto-detect on,
++ * the jack decides.
++ *
++ * The switches are written one after the other, by a path switch as well
++ * as by the Master switch's followers (which pass through "only Front on"
++ * on the way from both off to both on), so they are evaluated from a work
++ * item once they have settled rather than on every write.
 + */
++#define AE7_ROUTE_SETTLE_MS	50
++
 +static void ae7_out_route(struct hda_codec *codec)
 +{
 +	struct ca0132_spec *spec = codec->spec;
@@ -176,17 +209,34 @@ index 468b42338..f2d0c234d 100644
 +	bool lo = spec->ae7_out_sw[SPEAKER_OUT][0] ||
 +		  spec->ae7_out_sw[SPEAKER_OUT][1];
 +	unsigned int want = hp ? HEADPHONE_OUT : SPEAKER_OUT;
-+	struct snd_kcontrol *kctl;
 +
 +	if (hp == lo || spec->vnode_lswitch[VNID_HP_ASEL - VNODE_START_NID] ||
 +	    spec->out_enum_val == want)
 +		return;
 +	spec->out_enum_val = want;
 +	ca0132_alt_select_out(codec);
-+	kctl = snd_hda_find_mixer_ctl(codec, AE7_OUTPUT_SELECT);
-+	if (kctl)
-+		snd_ctl_notify(codec->card, SNDRV_CTL_EVENT_MASK_VALUE,
-+			       &kctl->id);
++	ae7_notify_output_select(codec);
++}
++
++static void ae7_route_work(struct work_struct *work)
++{
++	struct ca0132_spec *spec = container_of(work, struct ca0132_spec,
++						ae7_route_work.work);
++
++	ae7_out_route(spec->codec);
++}
++
++/* The output __ca0132_alt_select_out() is going to select. */
++static int ae7_out_wanted(struct hda_codec *codec)
++{
++	struct ca0132_spec *spec = codec->spec;
++
++	if (!spec->vnode_lswitch[VNID_HP_ASEL - VNODE_START_NID])
++		return spec->out_enum_val;
++	if (snd_hda_jack_detect(codec, spec->unsol_tag_hp) ||
++	    snd_hda_jack_detect(codec, spec->unsol_tag_front_hp))
++		return HEADPHONE_OUT;
++	return SPEAKER_OUT;
 +}
 +
 +/*
@@ -195,47 +245,61 @@ index 468b42338..f2d0c234d 100644
 + * around that, but in Direct Mode the DSP is not in the path, so the DAC
 + * kept playing into the switching relays and the headphones clicked. Mute
 + * the DAC itself (its attenuators soft-ramp), switch, let the relays settle,
-+ * then restore the volume.
++ * then restore the volume. Selecting the output in use again (on resume,
++ * or for Play Enhancement) rewrites the same values and needs none of it.
 + */
 +static int ca0132_alt_select_out(struct hda_codec *codec)
 +{
 +	struct ca0132_spec *spec = codec->spec;
++	bool change;
 +	int err;
 +
 +	if (ca0132_quirk(spec) != QUIRK_AE7)
 +		return __ca0132_alt_select_out(codec);
 +
-+	scoped_guard(mutex, &spec->chipio_mutex) {
-+		ca0113_mmio_command_set(codec, 0x48, 0x0f, 0xff);
-+		ca0113_mmio_command_set(codec, 0x48, 0x10, 0xff);
++	guard(mutex)(&spec->ae7_out_mutex);
++	change = ae7_out_wanted(codec) != spec->cur_out_type;
++	if (change) {
++		scoped_guard(mutex, &spec->chipio_mutex) {
++			ca0113_mmio_command_set(codec, 0x48, 0x0f, 0xff);
++			ca0113_mmio_command_set(codec, 0x48, 0x10, 0xff);
++		}
++		msleep(30);
 +	}
-+	msleep(30);
 +	err = __ca0132_alt_select_out(codec);
-+	msleep(80);
++	if (change)
++		msleep(80);
 +	ae7_out_apply(codec);
-+	ae7_dac_volume_update(codec);
++	/* ae7_out_apply() sets the DAC volume itself when the DSP is bypassed. */
++	if (change && !spec->ae7_direct && spec->dsp_state == DSP_DOWNLOADED)
++		ae7_dac_volume_update(codec);
 +	return err;
 +}
 +
  static void ca0132_unsol_hp_delayed(struct work_struct *work)
  {
  	struct ca0132_spec *spec = container_of(
-@@ -5932,6 +6030,14 @@ static int ca0132_vnode_switch_set(struct snd_kcontrol *kcontrol,
+@@ -5994,6 +6135,19 @@ static int ca0132_vnode_switch_set(struct snd_kcontrol *kcontrol,
  	}
  
  	if (nid == VNID_HP_ASEL) {
 +		/*
-+		 * Turning auto-detect off keeps the output in use, rather
-+		 * than switching to a manual selection that may never have
-+		 * been made (and switching the relays back and forth while a
-+		 * saved state is restored).
++		 * On the AE-7, turning auto-detect off keeps the output in
++		 * use, which becomes the manual selection, rather than
++		 * switching to a selection that may never have been made:
++		 * that flipped the relays back and forth while a saved state
++		 * was restored.
 +		 */
-+		if (!spec->vnode_lswitch[VNID_HP_ASEL - VNODE_START_NID])
++		if (ca0132_quirk(spec) == QUIRK_AE7 &&
++		    !spec->vnode_lswitch[VNID_HP_ASEL - VNODE_START_NID]) {
 +			spec->out_enum_val = spec->cur_out_type;
++			ae7_notify_output_select(codec);
++			return 1;
++		}
  		if (ca0132_use_alt_functions(spec))
  			ca0132_alt_select_out(codec);
  		else
-@@ -6339,6 +6445,9 @@ static int ca0132_alt_input_source_put(struct snd_kcontrol *kcontrol,
+@@ -6461,6 +6615,9 @@ static int ca0132_alt_input_source_put(struct snd_kcontrol *kcontrol,
  	if (sel >= items)
  		return 0;
  
@@ -245,7 +309,7 @@ index 468b42338..f2d0c234d 100644
  	codec_dbg(codec, "ca0132_alt_input_select: sel=%d, preset=%s\n",
  		    sel, in_src_str[sel]);
  
-@@ -6384,6 +6493,10 @@ static int ca0132_alt_output_select_put(struct snd_kcontrol *kcontrol,
+@@ -6506,6 +6663,10 @@ static int ca0132_alt_output_select_put(struct snd_kcontrol *kcontrol,
  	if (sel >= items)
  		return 0;
  
@@ -256,7 +320,16 @@ index 468b42338..f2d0c234d 100644
  	codec_dbg(codec, "ca0132_alt_output_select: sel=%d, preset=%s\n",
  		    sel, out_type_str[sel]);
  
-@@ -7108,9 +7221,19 @@ static int ca0132_alt_add_svm_enum(struct hda_codec *codec)
+@@ -6845,8 +7006,6 @@ static int ca0132_switch_put(struct snd_kcontrol *kcontrol,
+ 			spec->vnode_rswitch[nid - VNODE_START_NID] = *valp;
+ 			valp++;
+ 		}
+-		if (nid == VNID_SPK && spec->ae7_direct)
+-			ae7_dac_volume_update(codec);
+ 		return ca0132_vnode_switch_set(kcontrol, ucontrol);
+ 	}
+ 
+@@ -7246,9 +7405,19 @@ static int ca0132_alt_add_svm_enum(struct hda_codec *codec)
   */
  static int ca0132_alt_add_output_enum(struct hda_codec *codec)
  {
@@ -276,7 +349,7 @@ index 468b42338..f2d0c234d 100644
  	knew.info = ca0132_alt_output_select_get_info;
  	knew.get = ca0132_alt_output_select_get;
  	knew.put = ca0132_alt_output_select_put;
-@@ -7568,6 +7691,10 @@ static const char * const ca0132_alt_follower_pfxs[] = {
+@@ -7720,6 +7889,10 @@ static const char * const ca0132_alt_follower_pfxs[] = {
  	"Front", "Surround", "Center", "LFE", NULL,
  };
  
@@ -287,7 +360,7 @@ index 468b42338..f2d0c234d 100644
  /*
   * Also need special channel map, because the default one is incorrect.
   * I think this has to do with the pin for rear surround being 0x11,
-@@ -7635,6 +7762,95 @@ static const struct snd_kcontrol_new ca0132_mixer[] = {
+@@ -7787,6 +7960,96 @@ static const struct snd_kcontrol_new ca0132_mixer[] = {
  	{ } /* end */
  };
  
@@ -359,7 +432,8 @@ index 468b42338..f2d0c234d 100644
 +	CLASS(snd_hda_power, pm)(codec);
 +	if (o == spec->cur_out_type)
 +		ae7_out_apply(codec);
-+	ae7_out_route(codec);
++	mod_delayed_work(system_percpu_wq, &spec->ae7_route_work,
++			 msecs_to_jiffies(AE7_ROUTE_SETTLE_MS));
 +	return 1;
 +}
 +
@@ -383,7 +457,7 @@ index 468b42338..f2d0c234d 100644
  /*
   * Desktop specific control mixer. Removes auto-detect for mic, and adds
   * surround controls. Also sets both the Front Playback and Capture Volume
-@@ -7658,6 +7874,27 @@ static const struct snd_kcontrol_new desktop_mixer[] = {
+@@ -7810,6 +8073,27 @@ static const struct snd_kcontrol_new desktop_mixer[] = {
  	{ } /* end */
  };
  
@@ -411,13 +485,15 @@ index 468b42338..f2d0c234d 100644
  /*
   * Same as the Sound Blaster Z, except doesn't use the alt volume for capture
   * because it doesn't set decibel levels for the DSP for capture.
-@@ -7696,11 +7933,14 @@ static int ca0132_build_controls(struct hda_codec *codec)
+@@ -7846,13 +8130,16 @@ static int ca0132_build_controls(struct hda_codec *codec)
+ 	}
+ 	/* Setup vmaster with surround followers for desktop ca0132 devices */
  	if (ca0132_use_alt_functions(spec)) {
- 		snd_hda_set_vmaster_tlv(codec, spec->dacs[0], HDA_OUTPUT,
- 					spec->tlv);
 +		const char * const *pfxs = ca0132_quirk(spec) == QUIRK_AE7 ?
 +			ae7_follower_pfxs : ca0132_alt_follower_pfxs;
 +
+ 		snd_hda_set_vmaster_tlv(codec, spec->dacs[0], HDA_OUTPUT,
+ 					spec->tlv);
  		snd_hda_add_vmaster(codec, "Master Playback Volume",
 -					spec->tlv, ca0132_alt_follower_pfxs,
 +					spec->tlv, pfxs,
@@ -428,7 +504,44 @@ index 468b42338..f2d0c234d 100644
  					    "Playback Switch",
  					    true, 0, &spec->vmaster_mute.sw_kctl);
  		if (err < 0)
-@@ -10242,6 +10482,12 @@ static void ca0132_init_chip(struct hda_codec *codec)
+@@ -8368,7 +8655,7 @@ static void ca0132_init_analog_mic2(struct hda_codec *codec)
+ static void ae7_limit_dac_volume(struct hda_codec *codec)
+ {
+ 	struct ca0132_spec *spec = codec->spec;
+-	unsigned int caps, ofs;
++	unsigned int caps, ofs, i, ch;
+ 
+ 	caps = query_amp_caps(codec, spec->dacs[0], HDA_OUTPUT);
+ 	ofs = (caps & AC_AMPCAP_OFFSET) >> AC_AMPCAP_OFFSET_SHIFT;
+@@ -8376,6 +8663,10 @@ static void ae7_limit_dac_volume(struct hda_codec *codec)
+ 	caps |= ofs << AC_AMPCAP_NUM_STEPS_SHIFT;
+ 	snd_hda_override_amp_caps(codec, spec->dacs[0], HDA_OUTPUT, caps);
+ 	spec->ae7_out_0db = ofs;
++	for (i = 0; i < NUM_OF_OUTPUTS; i++)
++		for (ch = 0; ch < 2; ch++)
++			spec->ae7_out_vol[i][ch] =
++				min_t(unsigned int, spec->ae7_out_vol[i][ch], ofs);
+ }
+ 
+ static void ca0132_refresh_widget_caps(struct hda_codec *codec)
+@@ -9467,7 +9758,7 @@ static int ae7_direct_set(struct hda_codec *codec, bool on)
+ 	if (on && rate)
+ 		ae7_direct_start(codec, rate, channels);
+ 	/* The volume moves between the DSP and the DAC with the mode. */
+-	ca0132_alt_dsp_volume_put(codec, VNID_SPK);
++	ae7_out_apply(codec);
+ 	if (!on)
+ 		ae7_dac_volume_update(codec);
+ 	ae7_set_dsp_ctls_active(codec, !on);
+@@ -10413,6 +10704,7 @@ static void ca0132_init_chip(struct hda_codec *codec)
+ 	mutex_init(&spec->chipio_mutex);
+ 	mutex_init(&spec->ca0113_mmio_mutex);
+ 	mutex_init(&spec->ae7_direct_mutex);
++	mutex_init(&spec->ae7_out_mutex);
+ #if IS_ENABLED(CONFIG_SND_HDA_DSP_LOADER)
+ 	mutex_init(&spec->ae5_strip_mutex);
+ 	spec->ae5_strip_cur_num_leds = 10;
+@@ -10442,6 +10734,12 @@ static void ca0132_init_chip(struct hda_codec *codec)
  
  	spec->cur_mic_boost = 0;
  	spec->ae7_led_on = 1;
@@ -440,8 +553,16 @@ index 468b42338..f2d0c234d 100644
 +	}
  	spec->ae7_dac_vol[0] = AE7_DAC_VOL_DEFAULT;
  	spec->ae7_dac_vol[1] = AE7_DAC_VOL_DEFAULT;
+ 	spec->ae7_out_0db = 0x5a; /* until the amp caps are read */
+@@ -11284,6 +11582,7 @@ static void ca0132_free(struct hda_codec *codec)
  
-@@ -11517,7 +11763,7 @@ static int ca0132_codec_probe(struct hda_codec *codec,
+ 	cancel_delayed_work_sync(&spec->unsol_hp_work);
+ 	cancel_delayed_work_sync(&spec->ae7_prime_work);
++	cancel_delayed_work_sync(&spec->ae7_route_work);
+ 	snd_hda_power_up(codec);
+ 	if (spec->ae7_pm_held) {
+ 		snd_hda_power_down(codec);
+@@ -11723,7 +12022,7 @@ static int ca0132_codec_probe(struct hda_codec *codec,
  		snd_hda_codec_set_name(codec, "Sound BlasterX AE-5");
  		break;
  	case QUIRK_AE7:
@@ -450,6 +571,22 @@ index 468b42338..f2d0c234d 100644
  		snd_hda_codec_set_name(codec, "Sound Blaster AE-7");
  		break;
  	default:
+@@ -11769,6 +12068,7 @@ static int ca0132_codec_probe(struct hda_codec *codec,
+ 
+ 	INIT_DELAYED_WORK(&spec->unsol_hp_work, ca0132_unsol_hp_delayed);
+ 	INIT_DELAYED_WORK(&spec->ae7_prime_work, ae7_prime_work);
++	INIT_DELAYED_WORK(&spec->ae7_route_work, ae7_route_work);
+ 
+ 	ca0132_init_chip(codec);
+ 
+@@ -11852,6 +12152,7 @@ static int ca0132_codec_suspend(struct hda_codec *codec)
+ 
+ 	cancel_delayed_work_sync(&spec->unsol_hp_work);
+ 	cancel_delayed_work_sync(&spec->ae7_prime_work);
++	cancel_delayed_work_sync(&spec->ae7_route_work);
+ 	return 0;
+ }
+ 
 -- 
 2.43.0
 

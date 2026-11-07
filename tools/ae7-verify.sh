@@ -26,9 +26,9 @@ echo "card=$CARD module=$(modinfo -n snd_hda_codec_ca0132)"
 case "$(modinfo -n snd_hda_codec_ca0132)" in *updates/dkms*) ok "patched driver loaded";; *) bad "stock driver loaded";; esac
 
 echo "== controls"
-for n in 'AE-7: LED' 'AE-7: Headphone Gain' 'AE-7: Sound Filter' 'AE-7: DAC Playback Volume' \
+for n in 'AE-7: LED Switch' 'AE-7: Headphone Gain' 'AE-7: Sound Filter' 'AE-7: DAC Playback Volume' \
          'Speaker Calibration Playback Volume' 'Speaker Calibration Invert Playback Switch' \
-         'Speaker Calibration Delay (us)' 'Mic Boost Capture Volume'; do
+         'Speaker Calibration Delay' 'Mic Boost Capture Volume'; do
 	has "$n" && ok "$n = $(get "$n")" || bad "$n missing"
 done
 for n in 'AE-5: Headphone Gain' 'AE-5: Sound Filter' 'Mic Boost Capture Switch'; do
@@ -75,7 +75,7 @@ case "$e" in
 esac
 
 echo "== LED (look at the card)"
-old=$(get 'AE-7: LED'); ctl -q cset name='AE-7: LED' off; sleep 1; ctl -q cset name='AE-7: LED' "$old"
+old=$(get 'AE-7: LED Switch'); ctl -q cset name='AE-7: LED Switch' off; sleep 1; ctl -q cset name='AE-7: LED Switch' "$old"
 ok "toggled LED off for 1 s and back to $old"
 
 echo "== result: $pass passed, $fail failed"

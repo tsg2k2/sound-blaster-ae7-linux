@@ -1,4 +1,4 @@
-From 8cd2bd134f0e58c0ddf4d951fdab6421e46a6add Mon Sep 17 00:00:00 2001
+From c972b318654fa883a3f883bd40451052f200212b Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:45:15 -0400
 Subject: [PATCH 05/11] ALSA: hda/ca0132: enable the AE-7 S/PDIF input and
@@ -37,10 +37,10 @@ Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
  1 file changed, 15 insertions(+), 7 deletions(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index 12b2c4b31..8827d98bb 100644
+index 70b5d2d0f..8f52ff57b 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
-@@ -3709,6 +3709,11 @@ static void ca0113_mmio_gpio_set(struct hda_codec *codec, unsigned int gpio_pin,
+@@ -3711,6 +3711,11 @@ static void ca0113_mmio_gpio_set(struct hda_codec *codec, unsigned int gpio_pin,
   * the card to get locked up until the memory was read. These commands
   * seem to work with three distinct values that I've taken to calling group,
   * target-id, and value.
@@ -50,9 +50,9 @@ index 12b2c4b31..8827d98bb 100644
 + * the AE-7, group 0x48 is the DAC: target 0x07 holds the filter selection
 + * and targets 0x0f/0x10 the left/right volume.
   */
- static void ca0113_mmio_command_set(struct hda_codec *codec, unsigned int group,
- 		unsigned int target, unsigned int value)
-@@ -8535,18 +8540,19 @@ static void ae7_post_dsp_asi_setup_ports(struct hda_codec *codec)
+ static void ca0113_mmio_command_wait(struct hda_codec *codec)
+ {
+@@ -8578,18 +8583,19 @@ static void ae7_post_dsp_asi_setup_ports(struct hda_codec *codec)
  	 * In the 8051's memory, this param is referred to as 'n2sid', which I
  	 * believe is 'node to streamID'. It seems to be a way to assign a
  	 * stream to a given HDA node.
@@ -79,7 +79,7 @@ index 12b2c4b31..8827d98bb 100644
  	 */
  
  	ca0113_mmio_gpio_set(codec, 0, 1);
-@@ -10586,6 +10592,8 @@ static void ca0132_config(struct hda_codec *codec)
+@@ -10641,6 +10647,8 @@ static void ca0132_config(struct hda_codec *codec)
  		/* SPDIF I/O */
  		spec->dig_out = 0x05;
  		spec->multiout.dig_out_nid = spec->dig_out;

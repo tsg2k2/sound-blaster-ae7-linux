@@ -1,4 +1,4 @@
-From e787e97b1327c46a08b539dacfea988f13366fec Mon Sep 17 00:00:00 2001
+From f977b7cfd6da74dbbf6dff9c12dc064624931629 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:44:51 -0400
 Subject: [PATCH 01/11] ALSA: hda/ca0132: fix AE-7 control names and dB scales

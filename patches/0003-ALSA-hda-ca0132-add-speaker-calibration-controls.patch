@@ -1,4 +1,4 @@
-From 865482aaf22464f3386dfddc41388e6bad1b4d6e Mon Sep 17 00:00:00 2001
+From ff47933c6976ab888084ede035f5b0dd50b6961d Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 16:54:40 -0400
 Subject: [PATCH 03/11] ALSA: hda/ca0132: add speaker calibration controls
@@ -12,11 +12,12 @@ Add three 6-channel controls (FL, FR, C, LFE, RL, RR) for the cards that
 use the alternative controls:
   "Speaker Calibration Playback Volume"         -20..+20 dB (TLV)
   "Speaker Calibration Invert Playback Switch"  on/off
-  "Speaker Calibration Delay (us)"              0..15000 us
+  "Speaker Calibration Delay"                   0..15000 us
 
-Calibration applies while the output is set to speakers and is reapplied
-on every output switch. On headphones the driver defaults are used, and
-the front polarity presets of the AE-5/AE-7 headphone output are kept.
+Calibration applies while the output is set to speakers. It is sent
+when the output changes (a value changed while on speakers is sent at
+once); on headphones the driver defaults are used, and the front
+polarity presets of the AE-5/AE-7 headphone output are kept.
 
 The default delay tables are now kept in microseconds and converted with
 a small integer-only helper; the resulting values are bit-identical to
@@ -25,11 +26,11 @@ the previous floating point constants.
 Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
- sound/hda/codecs/ca0132.c | 351 +++++++++++++++++++++++++++++++++-----
- 1 file changed, 313 insertions(+), 38 deletions(-)
+ sound/hda/codecs/ca0132.c | 362 ++++++++++++++++++++++++++++++++++----
+ 1 file changed, 324 insertions(+), 38 deletions(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index ca43d555a..b9bf91630 100644
+index cc74945c4..e691af4bb 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
 @@ -670,6 +670,30 @@ enum speaker_tuning_reqs {
@@ -63,7 +64,7 @@ index ca43d555a..b9bf91630 100644
  /* Surround output channel count configuration structures. */
  #define SPEAKER_CHANNEL_CFG_COUNT 5
  enum {
-@@ -1137,6 +1161,10 @@ struct ca0132_spec {
+@@ -1137,6 +1161,11 @@ struct ca0132_spec {
  	unsigned char ae5_filter_val;
  	/* ZxR Control Values */
  	unsigned char zxr_gain_set;
@@ -71,10 +72,11 @@ index ca43d555a..b9bf91630 100644
 +	int calib_level[CALIB_CHANNELS];
 +	unsigned int calib_delay_us[CALIB_CHANNELS];
 +	unsigned char calib_invert[CALIB_CHANNELS];
++	int calib_out; /* output the calibration was last sent for */
  
  	struct hda_codec *codec;
  	struct delayed_work unsol_hp_work;
-@@ -4661,6 +4689,121 @@ static void ca0132_alt_select_out_get_quirk_data(struct hda_codec *codec,
+@@ -4661,6 +4690,127 @@ static void ca0132_alt_select_out_get_quirk_data(struct hda_codec *codec,
  	}
  }
  
@@ -165,6 +167,11 @@ index ca43d555a..b9bf91630 100644
 +	unsigned int delay;
 +	int ch, err;
 +
++	/* In effect for this output already; value changes are sent as made. */
++	if (spec->calib_out == spec->cur_out_type)
++		return 0;
++	spec->calib_out = -1;
++
 +	ca0132_alt_select_out_get_quirk_data(codec, &quirk_data);
 +	if (quirk_data &&
 +	    quirk_data->out_set_info[spec->cur_out_type].scp_cmds_count)
@@ -190,13 +197,14 @@ index ca43d555a..b9bf91630 100644
 +			return err;
 +	}
 +
++	spec->calib_out = spec->cur_out_type;
 +	return 0;
 +}
 +
  static int ca0132_alt_select_out_quirk_set(struct hda_codec *codec)
  {
  	const struct ca0132_alt_out_set_quirk_data *quirk_data;
-@@ -4888,6 +5031,10 @@ static int ca0132_alt_select_out(struct hda_codec *codec)
+@@ -4888,6 +5038,10 @@ static int ca0132_alt_select_out(struct hda_codec *codec)
  	if (err < 0)
  		return err;
  
@@ -207,7 +215,7 @@ index ca43d555a..b9bf91630 100644
  	/* Unmute DSP now that we're done with output selection. */
  	err = dspio_set_uint_param(codec, 0x96,
  			SPEAKER_TUNING_MUTE, FLOAT_ZERO);
-@@ -6921,6 +7068,163 @@ static int zxr_add_headphone_gain_switch(struct hda_codec *codec)
+@@ -6934,6 +7088,163 @@ static int zxr_add_headphone_gain_switch(struct hda_codec *codec)
  				snd_ctl_new1(&knew, codec));
  }
  
@@ -341,7 +349,7 @@ index ca43d555a..b9bf91630 100644
 +	static const char * const names[] = {
 +		[CALIB_CTL_LEVEL] = "Speaker Calibration Playback Volume",
 +		[CALIB_CTL_INVERT] = "Speaker Calibration Invert Playback Switch",
-+		[CALIB_CTL_DELAY] = "Speaker Calibration Delay (us)",
++		[CALIB_CTL_DELAY] = "Speaker Calibration Delay",
 +	};
 +	struct snd_kcontrol_new knew = {
 +		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
@@ -371,7 +379,7 @@ index ca43d555a..b9bf91630 100644
  /*
   * Need to create follower controls for the alternate codecs that have surround
   * capabilities.
-@@ -7156,6 +7460,9 @@ static int ca0132_build_controls(struct hda_codec *codec)
+@@ -7169,6 +7480,9 @@ static int ca0132_build_controls(struct hda_codec *codec)
  		if (err < 0)
  			return err;
  		err = ca0132_alt_add_rear_full_range_switch(codec);
@@ -381,7 +389,7 @@ index ca43d555a..b9bf91630 100644
  		if (err < 0)
  			return err;
  		err = ca0132_alt_add_bass_redirection_crossover(codec);
-@@ -7748,24 +8055,6 @@ static void chipio_remap_stream(struct hda_codec *codec,
+@@ -7761,24 +8075,6 @@ static void chipio_remap_stream(struct hda_codec *codec,
  	chipio_write_no_mutex(codec, 0x19042c, 0x00000001);
  }
  
@@ -406,7 +414,7 @@ index ca43d555a..b9bf91630 100644
  /*
   * If we never change these, probably only need them on initialization.
   */
-@@ -7773,23 +8062,7 @@ static void ca0132_alt_init_speaker_tuning(struct hda_codec *codec)
+@@ -7786,23 +8082,7 @@ static void ca0132_alt_init_speaker_tuning(struct hda_codec *codec)
  {
  	struct ca0132_spec *spec = codec->spec;
  	unsigned int i, tmp, start_req, end_req;
@@ -431,7 +439,7 @@ index ca43d555a..b9bf91630 100644
  
  	tmp = FLOAT_ZERO;
  	dspio_set_uint_param(codec, 0x96, SPEAKER_TUNING_ENABLE_CENTER_EQ, tmp);
-@@ -7805,9 +8078,8 @@ static void ca0132_alt_init_speaker_tuning(struct hda_codec *codec)
+@@ -7818,9 +8098,11 @@ static void ca0132_alt_init_speaker_tuning(struct hda_codec *codec)
  		dspio_set_uint_param(codec, 0x96, i, tmp);
  
  
@@ -440,15 +448,19 @@ index ca43d555a..b9bf91630 100644
 -				SPEAKER_TUNING_FRONT_LEFT_DELAY + i, values[i]);
 +	for (i = 0; i < CALIB_CHANNELS; i++)
 +		ca0132_alt_calib_set_delay(codec, i, values[i]);
++
++	/* These are the headphone settings of ca0132_alt_set_speaker_calibration(). */
++	spec->calib_out = HEADPHONE_OUT;
  }
  
  /*
-@@ -9150,6 +9422,9 @@ static void ca0132_init_chip(struct hda_codec *codec)
+@@ -9169,6 +9451,10 @@ static void ca0132_init_chip(struct hda_codec *codec)
  
  	spec->cur_mic_boost = 0;
  
 +	memcpy(spec->calib_delay_us, ca0132_alt_default_delay_us(spec),
 +	       sizeof(spec->calib_delay_us));
++	spec->calib_out = -1;
 +
  	for (i = 0; i < VNODES_COUNT; i++) {
  		spec->vnode_lvol[i] = 0x5a;

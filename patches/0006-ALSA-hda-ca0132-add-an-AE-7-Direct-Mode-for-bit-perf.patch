@@ -1,4 +1,4 @@
-From ae326577e0c6a7da28a1088896816e6946327c14 Mon Sep 17 00:00:00 2001
+From 98c5f5fae83f17b95073184bae02ce5b05882973 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 15:06:42 -0400
 Subject: [PATCH 06/11] ALSA: hda/ca0132: add an AE-7 Direct Mode for
@@ -19,11 +19,17 @@ getting a 96 kHz copy of the stream (stream 0x14).
 Add "AE-7: Direct Mode Playback Switch" (default off) that does this:
 - with it on, playback accepts 44.1, 48, 88.2, 96 and 192 kHz stereo,
   and each stream is routed and clocked when it is prepared;
-- the DSP speaker volume and mute have no effect without the DSP, so
-  in Direct Mode they are applied to the DAC attenuation instead (on
-  top of "AE-7: DAC Playback Volume");
+- the DSP output volume and mute have no effect without the DSP, so in
+  Direct Mode they are applied to the DAC attenuation instead (on top
+  of "AE-7: DAC Playback Volume"), and the DSP is not written;
 - turning it off restores the DSP routing and the 96 kHz clocks, and
-  it cannot be changed while a stream is running.
+  it cannot be changed while a stream is running (-EBUSY), or without
+  a loaded DSP (-ENODEV), whose setup the routing builds on.
+
+The rate and channel limits are hw_params rules rather than fixed
+constraints, so that they follow the mode when it is switched while
+the device is open; a stream prepared with a format the current mode
+does not take is refused (-EINVAL).
 
 384 kHz would need two stereo frames sent as one 4-channel 192 kHz
 frame; the HDA core has no 384 kHz stream format, so it is not
@@ -36,7 +42,8 @@ count survives a driver reload. Only enable a stream whose count is
 zero, turn a stream off by bringing its count back to zero, and clear a
 leftover copy stream (0x14) when the DSP is set up. Otherwise the copy
 stream keeps writing a second copy of the playback into the DSP's inputs
-after Direct Mode is switched off.
+after Direct Mode is switched off. A failed read of the count comes back
+as all ones and is ignored rather than acted on.
 
 Limit the AE-7 output volume to 0 dB:
 
@@ -50,7 +57,11 @@ quarter of its volume slider.
 The volume controls and the vmaster take their range from these caps
 when they are created, so changing them with Direct Mode is not
 practical. Override the caps on the AE-7 so 0 dB is the maximum in both
-modes, after the widget caps are refreshed at init.
+modes, after the widget caps are refreshed at init, and keep the 0 dB
+step for the Direct Mode volume mapping.
+
+The playback PCM advertises 192 kHz on the AE-7 and keeps the queried
+subformats.
 
 AE-7 Direct Mode: grey out DSP controls, switch while playing:
 
@@ -68,22 +79,25 @@ it over at once when it works in the new mode (Direct Mode: stereo,
 DSP: up to 96 kHz), otherwise return -EBUSY. A mutex serializes the
 switch with prepare and cleanup.
 
-Since the rate and channel limits are set when the device is opened, for
-the mode in effect then, also check the format against the current mode
-when a stream is prepared (-EINVAL), and check the rate as well as the
-channel count before moving a running stream to Direct Mode.
-
 Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
- sound/hda/codecs/ca0132.c | 544 +++++++++++++++++++++++++++++++++++++-
- 1 file changed, 540 insertions(+), 4 deletions(-)
+ sound/hda/codecs/ca0132.c | 606 +++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 602 insertions(+), 4 deletions(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index 8827d98bb..ca8ed00bb 100644
+index 8f52ff57b..182a354a6 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
-@@ -155,6 +155,7 @@ enum {
+@@ -22,6 +22,7 @@
+ #include <asm/io.h>
+ #include <sound/core.h>
+ #include <sound/hda_codec.h>
++#include <sound/pcm_params.h>
+ #include "hda_local.h"
+ #include "hda_auto_parser.h"
+ #include "hda_jack.h"
+@@ -155,6 +156,7 @@ enum {
  	BASS_REDIRECTION_XOVER,
  	AE7_LED_SWITCH,
  	AE7_DAC_VOLUME,
@@ -91,7 +105,7 @@ index 8827d98bb..ca8ed00bb 100644
  #define EFFECTS_COUNT  (EFFECT_END_NID - EFFECT_START_NID)
  };
  
-@@ -1166,6 +1167,15 @@ struct ca0132_spec {
+@@ -1167,6 +1169,17 @@ struct ca0132_spec {
  	/* AE-7 Control Values */
  	unsigned char ae7_led_on;
  	unsigned char ae7_dac_vol[2];
@@ -104,10 +118,12 @@ index 8827d98bb..ca8ed00bb 100644
 +	unsigned int ae7_play_channels;
 +	/* serializes Direct Mode switching with playback prepare and cleanup */
 +	struct mutex ae7_direct_mutex;
++	/* 0 dB step of the output volume, see ae7_limit_dac_volume() */
++	unsigned int ae7_out_0db;
  	/* Speaker calibration, see CALIB_CHANNELS */
  	int calib_level[CALIB_CHANNELS];
  	unsigned int calib_delay_us[CALIB_CHANNELS];
-@@ -3929,6 +3939,57 @@ static void r3di_gpio_dsp_status_set(struct hda_codec *codec,
+@@ -3950,6 +3963,87 @@ static void r3di_gpio_dsp_status_set(struct hda_codec *codec,
  /*
   * PCM callbacks
   */
@@ -141,38 +157,68 @@ index 8827d98bb..ca8ed00bb 100644
 +	return false;
 +}
 +
++/* Rates above 96 kHz only work without the DSP; Direct Mode takes stereo. */
++static int ae7_rate_rule(struct snd_pcm_hw_params *params,
++			 struct snd_pcm_hw_rule *rule)
++{
++	struct ca0132_spec *spec = rule->private;
++	struct snd_interval *rate = hw_param_interval(params, rule->var);
++	struct snd_interval t = { .max = 96000, .integer = 1 };
++
++	if (spec->ae7_direct)
++		return snd_interval_list(rate, ae7_direct_rate_list.count,
++					 ae7_direct_rate_list.list, 0);
++	return snd_interval_refine(rate, &t);
++}
++
++static int ae7_channels_rule(struct snd_pcm_hw_params *params,
++			     struct snd_pcm_hw_rule *rule)
++{
++	struct ca0132_spec *spec = rule->private;
++	struct snd_interval t = { .min = 2, .max = 2, .integer = 1 };
++
++	if (!spec->ae7_direct)
++		return 0;
++	return snd_interval_refine(hw_param_interval(params, rule->var), &t);
++}
++
 +static int ca0132_playback_pcm_open(struct hda_pcm_stream *hinfo,
 +				    struct hda_codec *codec,
 +				    struct snd_pcm_substream *substream)
 +{
 +	struct ca0132_spec *spec = codec->spec;
 +	struct snd_pcm_runtime *runtime = substream->runtime;
++	int err;
 +
 +	if (ca0132_quirk(spec) != QUIRK_AE7)
 +		return 0;
 +
-+	/* Rates above 96 kHz only work without the DSP. */
-+	if (!spec->ae7_direct)
-+		return snd_pcm_hw_constraint_minmax(runtime,
-+				SNDRV_PCM_HW_PARAM_RATE, 0, 96000);
-+
-+	snd_pcm_hw_constraint_minmax(runtime, SNDRV_PCM_HW_PARAM_CHANNELS,
-+				     2, 2);
-+	return snd_pcm_hw_constraint_list(runtime, 0, SNDRV_PCM_HW_PARAM_RATE,
-+					  &ae7_direct_rate_list);
++	/*
++	 * Rules rather than fixed constraints, so that the limits follow
++	 * Direct Mode if it is switched while the device is open: hw_params
++	 * then sees the limits of the mode in effect.
++	 */
++	err = snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_RATE,
++				  ae7_rate_rule, spec,
++				  SNDRV_PCM_HW_PARAM_RATE, -1);
++	if (err < 0)
++		return err;
++	return snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_CHANNELS,
++				   ae7_channels_rule, spec,
++				   SNDRV_PCM_HW_PARAM_CHANNELS, -1);
 +}
 +
  static int ca0132_playback_pcm_prepare(struct hda_pcm_stream *hinfo,
  			struct hda_codec *codec,
  			unsigned int stream_tag,
-@@ -3937,8 +3998,26 @@ static int ca0132_playback_pcm_prepare(struct hda_pcm_stream *hinfo,
+@@ -3958,8 +4052,26 @@ static int ca0132_playback_pcm_prepare(struct hda_pcm_stream *hinfo,
  {
  	struct ca0132_spec *spec = codec->spec;
  
 +	if (ca0132_quirk(spec) == QUIRK_AE7 &&
 +	    /*
-+	     * The rate and channel limits are set at open time for the mode
-+	     * in effect then; Direct Mode may have been switched since.
++	     * hw_params checked the format against the mode in effect then
++	     * (see the open op); Direct Mode may have been switched since.
 +	     */
 +	    !ae7_format_ok(spec->ae7_direct, substream->runtime->rate,
 +			   substream->runtime->channels))
@@ -192,7 +238,7 @@ index 8827d98bb..ca8ed00bb 100644
  	return 0;
  }
  
-@@ -3953,11 +4032,19 @@ static int ca0132_playback_pcm_cleanup(struct hda_pcm_stream *hinfo,
+@@ -3974,11 +4086,19 @@ static int ca0132_playback_pcm_cleanup(struct hda_pcm_stream *hinfo,
  
  	/*If Playback effects are on, allow stream some time to flush
  	 *effects tail*/
@@ -213,7 +259,7 @@ index 8827d98bb..ca8ed00bb 100644
  	return 0;
  }
  
-@@ -3969,7 +4056,7 @@ static unsigned int ca0132_playback_pcm_delay(struct hda_pcm_stream *info,
+@@ -3990,7 +4110,7 @@ static unsigned int ca0132_playback_pcm_delay(struct hda_pcm_stream *info,
  	unsigned int latency = DSP_PLAYBACK_INIT_LATENCY;
  	struct snd_pcm_runtime *runtime = substream->runtime;
  
@@ -222,7 +268,7 @@ index 8827d98bb..ca8ed00bb 100644
  		return 0;
  
  	/* Add latency if playback enhancement and either effect is enabled. */
-@@ -5708,11 +5795,38 @@ static void ae7_led_set(struct hda_codec *codec, long val)
+@@ -5735,11 +5855,38 @@ static void ae7_led_set(struct hda_codec *codec, long val)
  static void ae7_dac_volume_set(struct hda_codec *codec, int ch,
  			       unsigned int val)
  {
@@ -231,9 +277,9 @@ index 8827d98bb..ca8ed00bb 100644
 +	unsigned int vol, on;
 +
 +	/*
-+	 * In Direct Mode the DSP, and with it the speaker volume, is
-+	 * bypassed. Apply the speaker volume (1 dB steps, 90 = 0 dB, the
-+	 * maximum, see ae7_limit_dac_volume()) and mute here instead.
++	 * In Direct Mode the DSP, and with it the output volume, is
++	 * bypassed. Apply the output volume (1 dB steps up to 0 dB, see
++	 * ae7_limit_dac_volume()) and mute here instead.
 +	 */
 +	if (spec->ae7_direct && att != 0xff) {
 +		vol = ch ? spec->vnode_rvol[VNID_SPK - VNODE_START_NID] :
@@ -242,8 +288,8 @@ index 8827d98bb..ca8ed00bb 100644
 +			  spec->vnode_lswitch[VNID_SPK - VNODE_START_NID];
 +		if (!on)
 +			att = 0xff;
-+		else if (vol < 90)
-+			att = min(att + (90 - vol) * 2, 0xffU);
++		else if (vol < spec->ae7_out_0db)
++			att = min(att + (spec->ae7_out_0db - vol) * 2, 0xffU);
 +	}
  
  	ca0113_mmio_command_set(codec, 0x48, 0x0f + ch, att);
@@ -261,7 +307,7 @@ index 8827d98bb..ca8ed00bb 100644
  /*
   * Manual output selection (HP/Speaker Playback Switch or alt Output Select)
   * is meaningful only when HP/Speaker auto-detect is disabled, since the
-@@ -6545,6 +6659,8 @@ static int ca0132_switch_put(struct snd_kcontrol *kcontrol,
+@@ -6585,6 +6732,8 @@ static int ca0132_switch_put(struct snd_kcontrol *kcontrol,
  			spec->vnode_rswitch[nid - VNODE_START_NID] = *valp;
  			valp++;
  		}
@@ -270,17 +316,20 @@ index 8827d98bb..ca8ed00bb 100644
  		return ca0132_vnode_switch_set(kcontrol, ucontrol);
  	}
  
-@@ -6654,6 +6770,9 @@ static void ca0132_alt_dsp_volume_put(struct hda_codec *codec, hda_nid_t nid)
- 	dspio_set_uint_param(codec,
- 		ca0132_alt_vol_ctls[dsp_dir].mid,
- 		ca0132_alt_vol_ctls[dsp_dir].reqs[2], FLOAT_ZERO);
-+
-+	if (nid == VNID_SPK && spec->ae7_direct)
-+		ae7_dac_volume_update(codec);
- }
+@@ -6677,6 +6826,12 @@ static void ca0132_alt_dsp_volume_put(struct hda_codec *codec, hda_nid_t nid)
+ 	else
+ 		dsp_dir = DSP_VOL_IN;
  
- static int ca0132_volume_info(struct snd_kcontrol *kcontrol,
-@@ -7167,6 +7286,44 @@ static int ae7_dac_volume_put(struct snd_kcontrol *kcontrol,
++	/* In Direct Mode the DSP is bypassed and the DAC carries the volume. */
++	if (nid == VNID_SPK && spec->ae7_direct) {
++		ae7_dac_volume_update(codec);
++		return;
++	}
++
+ 	lookup_val = spec->vnode_lvol[nid - VNODE_START_NID];
+ 
+ 	dspio_set_uint_param(codec,
+@@ -7207,6 +7362,45 @@ static int ae7_dac_volume_put(struct snd_kcontrol *kcontrol,
  	return changed;
  }
  
@@ -301,7 +350,8 @@ index 8827d98bb..ca8ed00bb 100644
 +{
 +	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
 +
-+	if (ucontrol->value.integer.value[0] > 1)
++	if (ucontrol->value.integer.value[0] < 0 ||
++	    ucontrol->value.integer.value[0] > 1)
 +		return -EINVAL;
 +
 +	CLASS(snd_hda_power, pm)(codec);
@@ -325,7 +375,7 @@ index 8827d98bb..ca8ed00bb 100644
  static int ae7_add_dac_volume(struct hda_codec *codec)
  {
  	struct snd_kcontrol_new knew = {
-@@ -7631,6 +7788,9 @@ static int ca0132_build_controls(struct hda_codec *codec)
+@@ -7671,6 +7865,9 @@ static int ca0132_build_controls(struct hda_codec *codec)
  			err = ae7_add_dac_volume(codec);
  			if (err < 0)
  				return err;
@@ -335,7 +385,7 @@ index 8827d98bb..ca8ed00bb 100644
  		}
  		break;
  	case QUIRK_ZXR:
-@@ -7702,6 +7862,7 @@ static const struct hda_pcm_stream ca0132_pcm_analog_playback = {
+@@ -7742,6 +7939,7 @@ static const struct hda_pcm_stream ca0132_pcm_analog_playback = {
  	.channels_min = 2,
  	.channels_max = 6,
  	.ops = {
@@ -343,7 +393,15 @@ index 8827d98bb..ca8ed00bb 100644
  		.prepare = ca0132_playback_pcm_prepare,
  		.cleanup = ca0132_playback_pcm_cleanup,
  		.get_delay = ca0132_playback_pcm_delay,
-@@ -7754,6 +7915,14 @@ static int ca0132_build_pcms(struct hda_codec *codec)
+@@ -7781,6 +7979,7 @@ static int ca0132_build_pcms(struct hda_codec *codec)
+ {
+ 	struct ca0132_spec *spec = codec->spec;
+ 	struct hda_pcm *info;
++	int err;
+ 
+ 	info = snd_hda_codec_pcm_new(codec, "CA0132 Analog");
+ 	if (!info)
+@@ -7794,6 +7993,17 @@ static int ca0132_build_pcms(struct hda_codec *codec)
  	info->stream[SNDRV_PCM_STREAM_PLAYBACK].nid = spec->dacs[0];
  	info->stream[SNDRV_PCM_STREAM_PLAYBACK].channels_max =
  		spec->multiout.max_channels;
@@ -351,14 +409,17 @@ index 8827d98bb..ca8ed00bb 100644
 +		struct hda_pcm_stream *pb = &info->stream[SNDRV_PCM_STREAM_PLAYBACK];
 +
 +		/* 192 kHz is only allowed in Direct Mode, see the open op. */
-+		snd_hda_query_supported_pcm(codec, pb->nid, &pb->rates,
-+					    &pb->formats, NULL, &pb->maxbps);
++		err = snd_hda_query_supported_pcm(codec, pb->nid, &pb->rates,
++						  &pb->formats, &pb->subformats,
++						  &pb->maxbps);
++		if (err < 0)
++			return err;
 +		pb->rates |= SNDRV_PCM_RATE_192000;
 +	}
  	info->stream[SNDRV_PCM_STREAM_CAPTURE] = ca0132_pcm_analog_capture;
  	info->stream[SNDRV_PCM_STREAM_CAPTURE].substreams = 1;
  	info->stream[SNDRV_PCM_STREAM_CAPTURE].nid = spec->adcs[0];
-@@ -7980,6 +8149,23 @@ static void ca0132_init_analog_mic2(struct hda_codec *codec)
+@@ -8020,6 +8230,24 @@ static void ca0132_init_analog_mic2(struct hda_codec *codec)
  	chipio_8051_write_exram_no_mutex(codec, 0x192d, 0x00);
  }
  
@@ -377,12 +438,13 @@ index 8827d98bb..ca8ed00bb 100644
 +	caps &= ~AC_AMPCAP_NUM_STEPS;
 +	caps |= ofs << AC_AMPCAP_NUM_STEPS_SHIFT;
 +	snd_hda_override_amp_caps(codec, spec->dacs[0], HDA_OUTPUT, caps);
++	spec->ae7_out_0db = ofs;
 +}
 +
  static void ca0132_refresh_widget_caps(struct hda_codec *codec)
  {
  	struct ca0132_spec *spec = codec->spec;
-@@ -7990,6 +8176,8 @@ static void ca0132_refresh_widget_caps(struct hda_codec *codec)
+@@ -8030,6 +8258,8 @@ static void ca0132_refresh_widget_caps(struct hda_codec *codec)
  
  	for (i = 0; i < spec->multiout.num_dacs; i++)
  		refresh_amp_caps(codec, spec->dacs[i], HDA_OUTPUT);
@@ -391,7 +453,7 @@ index 8827d98bb..ca8ed00bb 100644
  
  	for (i = 0; i < spec->num_outputs; i++)
  		refresh_amp_caps(codec, spec->out_pins[i], HDA_OUTPUT);
-@@ -8608,6 +8796,345 @@ static void ae7_post_dsp_asi_setup(struct hda_codec *codec)
+@@ -8651,6 +8881,364 @@ static void ae7_post_dsp_asi_setup(struct hda_codec *codec)
  	ae7_post_dsp_asi_setup_ports(codec);
  }
  
@@ -480,7 +542,11 @@ index 8827d98bb..ca8ed00bb 100644
 +	chipio_write_no_mutex(codec, 0x189028, 0x0002000f);
 +}
 +
-+/* Second PLL, used for the 44.1 kHz rate family. */
++/*
++ * Second PLL, used for the 44.1 kHz rate family. PLL PMU register 0x04 bit
++ * 7 is set with it; leaving it set for the 48 kHz family has no effect on
++ * the output (measured), so it is not touched again.
++ */
 +static const struct ae7_direct_pll_cfg {
 +	unsigned int rate;
 +	unsigned int step;
@@ -499,7 +565,6 @@ index 8827d98bb..ca8ed00bb 100644
 +				    unsigned int rate)
 +{
 +	const struct ae7_direct_pll_cfg *pll = &ae7_direct_pll_cfgs[1];
-+	bool fam44 = !(rate % 44100);
 +	unsigned int i, reg;
 +
 +	for (i = 0; i < ARRAY_SIZE(ae7_direct_pll_cfgs); i++)
@@ -511,8 +576,7 @@ index 8827d98bb..ca8ed00bb 100644
 +	chipio_8051_write_pll_pmu_no_mutex(codec, 0x01, 0x17);
 +	chipio_8051_write_pll_pmu_no_mutex(codec, 0x43, 0x06);
 +	reg = ae7_pll_pmu_read_no_mutex(codec, 0x04);
-+	reg = fam44 ? reg | 0x80 : reg & 0x7f;
-+	chipio_8051_write_pll_pmu_no_mutex(codec, 0x04, reg);
++	chipio_8051_write_pll_pmu_no_mutex(codec, 0x04, reg | 0x80);
 +	chipio_write_no_mutex(codec, 0x18a020, (pll->step << 6) | 0x2);
 +	chipio_write_no_mutex(codec, 0x18a024, pll->cfg);
 +	chipio_write_no_mutex(codec, 0x18a028, pll->div);
@@ -545,25 +609,36 @@ index 8827d98bb..ca8ed00bb 100644
 + * enable a stream that is off, and turn one off by bringing the count back
 + * to zero. The count survives a driver reload.
 + */
-+static unsigned int ae7_stream_count_no_mutex(struct hda_codec *codec,
-+					      unsigned int stream)
++#define AE7_STREAM_COUNT_MAX	8
++
++static int ae7_stream_count_no_mutex(struct hda_codec *codec,
++				     unsigned int stream)
 +{
-+	return ae7_exram_read_no_mutex(codec, 0x734 + 10 * stream);
++	unsigned int count;
++
++	count = ae7_exram_read_no_mutex(codec, 0x734 + 10 * stream);
++	/* A failed read comes back as all ones. */
++	if (count > AE7_STREAM_COUNT_MAX) {
++		codec_dbg(codec, "stream %u: bad enable count %u\n",
++			  stream, count);
++		return -EIO;
++	}
++	return count;
 +}
 +
 +static void ae7_stream_on_no_mutex(struct hda_codec *codec,
 +				   unsigned int stream)
 +{
-+	if (!ae7_stream_count_no_mutex(codec, stream))
++	if (ae7_stream_count_no_mutex(codec, stream) == 0)
 +		chipio_set_stream_control(codec, stream, 1);
 +}
 +
 +static void ae7_stream_off_no_mutex(struct hda_codec *codec,
 +				    unsigned int stream)
 +{
-+	unsigned int count = ae7_stream_count_no_mutex(codec, stream);
++	int count = ae7_stream_count_no_mutex(codec, stream);
 +
-+	while (count--)
++	while (count-- > 0)
 +		chipio_set_stream_control(codec, stream, 0);
 +}
 +
@@ -716,6 +791,9 @@ index 8827d98bb..ca8ed00bb 100644
 +	guard(mutex)(&spec->ae7_direct_mutex);
 +	if (spec->ae7_direct == on)
 +		return 0;
++	/* The routing below builds on the DSP setup. */
++	if (spec->dsp_state != DSP_DOWNLOADED)
++		return -ENODEV;
 +
 +	rate = spec->ae7_play_rate;
 +	channels = spec->ae7_play_channels;
@@ -729,7 +807,10 @@ index 8827d98bb..ca8ed00bb 100644
 +	ae7_direct_set_routing(codec, on);
 +	if (on && rate)
 +		ae7_direct_start(codec, rate, channels);
-+	ae7_dac_volume_update(codec);
++	/* The volume moves between the DSP and the DAC with the mode. */
++	ca0132_alt_dsp_volume_put(codec, VNID_SPK);
++	if (!on)
++		ae7_dac_volume_update(codec);
 +	ae7_set_dsp_ctls_active(codec, !on);
 +	return 1;
 +}
@@ -737,7 +818,7 @@ index 8827d98bb..ca8ed00bb 100644
  /*
   * Send the effect settings to the DSP after it has been (re)loaded: the
   * current on/off states and, with the alternative controls, the current
-@@ -9189,6 +9716,10 @@ static void ae7_setup_defaults(struct hda_codec *codec)
+@@ -9237,6 +9825,10 @@ static void ae7_setup_defaults(struct hda_codec *codec)
  	if (spec->dsp_state != DSP_DOWNLOADED)
  		return;
  
@@ -748,7 +829,7 @@ index 8827d98bb..ca8ed00bb 100644
  	ca0132_alt_init_analog_mics(codec);
  	ca0132_alt_start_dsp_audio_streams(codec);
  	ae7_post_dsp_setup_ports(codec);
-@@ -9241,8 +9772,12 @@ static void ae7_setup_defaults(struct hda_codec *codec)
+@@ -9289,8 +9881,12 @@ static void ae7_setup_defaults(struct hda_codec *codec)
  	ca0113_mmio_gpio_set(codec, 1, spec->ae7_led_on);
  
  	/* DAC volume, see ae7_dac_volume_set(). */
@@ -763,14 +844,22 @@ index 8827d98bb..ca8ed00bb 100644
  	ca0113_mmio_command_set_type2(codec, 0x48, 0x07, 0x80);
  
  	/* out, in effects + voicefx */
-@@ -9528,6 +10063,7 @@ static void ca0132_init_chip(struct hda_codec *codec)
- 	int i;
+@@ -9578,6 +10174,7 @@ static void ca0132_init_chip(struct hda_codec *codec)
  
  	mutex_init(&spec->chipio_mutex);
+ 	mutex_init(&spec->ca0113_mmio_mutex);
 +	mutex_init(&spec->ae7_direct_mutex);
  #if IS_ENABLED(CONFIG_SND_HDA_DSP_LOADER)
  	mutex_init(&spec->ae5_strip_mutex);
  	spec->ae5_strip_cur_num_leds = 10;
+@@ -9609,6 +10206,7 @@ static void ca0132_init_chip(struct hda_codec *codec)
+ 	spec->ae7_led_on = 1;
+ 	spec->ae7_dac_vol[0] = AE7_DAC_VOL_DEFAULT;
+ 	spec->ae7_dac_vol[1] = AE7_DAC_VOL_DEFAULT;
++	spec->ae7_out_0db = 0x5a; /* until the amp caps are read */
+ 
+ 	memcpy(spec->calib_delay_us, ca0132_alt_default_delay_us(spec),
+ 	       sizeof(spec->calib_delay_us));
 -- 
 2.43.0
 

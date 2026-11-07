@@ -22,6 +22,7 @@
 #include <asm/io.h>
 #include <sound/core.h>
 #include <sound/hda_codec.h>
+#include <sound/pcm_params.h>
 #include "hda_local.h"
 #include "hda_auto_parser.h"
 #include "hda_jack.h"
@@ -97,12 +98,13 @@ enum {
 };
 
 /* Strings for Input Source Enum Control */
+static const char *const in_src_str[3] = { "Microphone", "Line In", "Front Microphone" };
 /*
- * Input source names, following the ALSA control name conventions
+ * On the AE-7 the names follow the ALSA control name conventions
  * (Documentation/sound/designs/control-names.rst), so that user space such
  * as PipeWire's alsa-card-profile maps them to its standard input ports.
  */
-static const char *const in_src_str[3] = { "Mic", "Line", "Front Mic" };
+static const char *const ae7_in_src_str[2] = { "Mic", "Line" };
 #define IN_SRC_NUM_OF_INPUTS 3
 enum {
 	REAR_MIC,
@@ -1125,6 +1127,7 @@ struct ca0132_spec {
 
 	/* chip access */
 	struct mutex chipio_mutex; /* chip access mutex */
+	struct mutex ca0113_mmio_mutex; /* serializes CA0113 commands */
 	u32 curr_chip_addx;
 
 	/* DSP download related */
@@ -1189,12 +1192,19 @@ struct ca0132_spec {
 	struct snd_pcm_substream *ae7_substream;
 	struct delayed_work ae7_prime_work;
 	unsigned int ae7_prime_tries;
+	/* the per-output switches are evaluated once they have settled */
+	struct delayed_work ae7_route_work;
+	/* serializes output selection */
+	struct mutex ae7_out_mutex;
 	/* serializes Direct Mode switching with playback prepare and cleanup */
 	struct mutex ae7_direct_mutex;
+	/* 0 dB step of the output volume, see ae7_limit_dac_volume() */
+	unsigned int ae7_out_0db;
 	/* Speaker calibration, see CALIB_CHANNELS */
 	int calib_level[CALIB_CHANNELS];
 	unsigned int calib_delay_us[CALIB_CHANNELS];
 	unsigned char calib_invert[CALIB_CHANNELS];
+	int calib_out; /* output the calibration was last sent for */
 
 	struct hda_codec *codec;
 	struct delayed_work unsol_hp_work;
@@ -3740,12 +3750,26 @@ static void ca0113_mmio_gpio_set(struct hda_codec *codec, unsigned int gpio_pin,
  * the AE-7, group 0x48 is the DAC: target 0x07 holds the filter selection
  * and targets 0x0f/0x10 the left/right volume.
  */
+static void ca0113_mmio_command_wait(struct hda_codec *codec)
+{
+	struct ca0132_spec *spec = codec->spec;
+	int i;
+
+	/* Bit 23 of 0x20c reports the command done, within about 0.3 ms. */
+	for (i = 0; i < 200; i++) {
+		usleep_range(100, 120);
+		if (readl(spec->mem_base + 0x20c) & BIT(23))
+			return;
+	}
+}
+
 static void ca0113_mmio_command_set(struct hda_codec *codec, unsigned int group,
 		unsigned int target, unsigned int value)
 {
 	struct ca0132_spec *spec = codec->spec;
 	unsigned int write_val;
 
+	guard(mutex)(&spec->ca0113_mmio_mutex);
 	writel(0x0000007e, spec->mem_base + 0x210);
 	readl(spec->mem_base + 0x210);
 	writel(0x0000005a, spec->mem_base + 0x210);
@@ -3763,8 +3787,12 @@ static void ca0113_mmio_command_set(struct hda_codec *codec, unsigned int group,
 	writel(write_val, spec->mem_base + 0x204);
 	/*
 	 * Need delay here or else it goes too fast and works inconsistently.
+	 * The AE-7 reports completion, the others keep the fixed delay.
 	 */
-	msleep(20);
+	if (ca0132_quirk(spec) == QUIRK_AE7)
+		ca0113_mmio_command_wait(codec);
+	else
+		msleep(20);
 
 	readl(spec->mem_base + 0x860);
 	readl(spec->mem_base + 0x854);
@@ -3785,6 +3813,7 @@ static void ca0113_mmio_command_set_type2(struct hda_codec *codec,
 	struct ca0132_spec *spec = codec->spec;
 	unsigned int write_val;
 
+	guard(mutex)(&spec->ca0113_mmio_mutex);
 	writel(0x0000007e, spec->mem_base + 0x210);
 	readl(spec->mem_base + 0x210);
 	writel(0x0000005a, spec->mem_base + 0x210);
@@ -3984,25 +4013,55 @@ static bool ae7_format_ok(bool direct, unsigned int rate, unsigned int channels)
 	return false;
 }
 
+/* Rates above 96 kHz only work without the DSP; Direct Mode takes stereo. */
+static int ae7_rate_rule(struct snd_pcm_hw_params *params,
+			 struct snd_pcm_hw_rule *rule)
+{
+	struct ca0132_spec *spec = rule->private;
+	struct snd_interval *rate = hw_param_interval(params, rule->var);
+	struct snd_interval t = { .max = 96000, .integer = 1 };
+
+	if (spec->ae7_direct)
+		return snd_interval_list(rate, ae7_direct_rate_list.count,
+					 ae7_direct_rate_list.list, 0);
+	return snd_interval_refine(rate, &t);
+}
+
+static int ae7_channels_rule(struct snd_pcm_hw_params *params,
+			     struct snd_pcm_hw_rule *rule)
+{
+	struct ca0132_spec *spec = rule->private;
+	struct snd_interval t = { .min = 2, .max = 2, .integer = 1 };
+
+	if (!spec->ae7_direct)
+		return 0;
+	return snd_interval_refine(hw_param_interval(params, rule->var), &t);
+}
+
 static int ca0132_playback_pcm_open(struct hda_pcm_stream *hinfo,
 				    struct hda_codec *codec,
 				    struct snd_pcm_substream *substream)
 {
 	struct ca0132_spec *spec = codec->spec;
 	struct snd_pcm_runtime *runtime = substream->runtime;
+	int err;
 
 	if (ca0132_quirk(spec) != QUIRK_AE7)
 		return 0;
 
-	/* Rates above 96 kHz only work without the DSP. */
-	if (!spec->ae7_direct)
-		return snd_pcm_hw_constraint_minmax(runtime,
-				SNDRV_PCM_HW_PARAM_RATE, 0, 96000);
-
-	snd_pcm_hw_constraint_minmax(runtime, SNDRV_PCM_HW_PARAM_CHANNELS,
-				     2, 2);
-	return snd_pcm_hw_constraint_list(runtime, 0, SNDRV_PCM_HW_PARAM_RATE,
-					  &ae7_direct_rate_list);
+	/*
+	 * Rules rather than fixed constraints, so that the limits follow
+	 * Direct Mode if it is switched while the device is open: hw_params
+	 * then sees the limits of the mode in effect.
+	 */
+	err = snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_RATE,
+				  ae7_rate_rule, spec,
+				  SNDRV_PCM_HW_PARAM_RATE, -1);
+	if (err < 0)
+		return err;
+	return snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_CHANNELS,
+				   ae7_channels_rule, spec,
+				   SNDRV_PCM_HW_PARAM_CHANNELS, -1);
 }
 
 static void ae7_dsp_align(struct hda_codec *codec);
@@ -4026,8 +4085,8 @@ static int ca0132_playback_pcm_prepare(struct hda_pcm_stream *hinfo,
 
 	guard(mutex)(&spec->ae7_direct_mutex);
 	/*
-	 * The rate and channel limits are set at open time for the mode in
-	 * effect then; Direct Mode may have been switched since.
+	 * hw_params checked the format against the mode in effect then (see
+	 * the open op); Direct Mode may have been switched since.
 	 */
 	if (!ae7_format_ok(spec->ae7_direct, substream->runtime->rate,
 			   substream->runtime->channels))
@@ -4919,6 +4978,11 @@ static int ca0132_alt_set_speaker_calibration(struct hda_codec *codec)
 	unsigned int delay;
 	int ch, err;
 
+	/* In effect for this output already; value changes are sent as made. */
+	if (spec->calib_out == spec->cur_out_type)
+		return 0;
+	spec->calib_out = -1;
+
 	ca0132_alt_select_out_get_quirk_data(codec, &quirk_data);
 	if (quirk_data &&
 	    quirk_data->out_set_info[spec->cur_out_type].scp_cmds_count)
@@ -4944,6 +5008,7 @@ static int ca0132_alt_set_speaker_calibration(struct hda_codec *codec)
 			return err;
 	}
 
+	spec->calib_out = spec->cur_out_type;
 	return 0;
 }
 
@@ -5209,22 +5274,18 @@ static int ca0132_alt_select_out(struct hda_codec *codec);
 static void ae7_out_apply(struct hda_codec *codec)
 {
 	struct ca0132_spec *spec = codec->spec;
-	unsigned int o = spec->cur_out_type, ch;
+	unsigned int o = spec->cur_out_type, ch, val;
 
+	spec->vnode_lvol[VNID_SPK - VNODE_START_NID] = spec->ae7_out_vol[o][0];
+	spec->vnode_rvol[VNID_SPK - VNODE_START_NID] = spec->ae7_out_vol[o][1];
+	spec->vnode_lswitch[VNID_SPK - VNODE_START_NID] = spec->ae7_out_sw[o][0];
+	spec->vnode_rswitch[VNID_SPK - VNODE_START_NID] = spec->ae7_out_sw[o][1];
 	for (ch = 0; ch < 2; ch++) {
-		if (ch)
-			spec->vnode_rvol[VNID_SPK - VNODE_START_NID] = spec->ae7_out_vol[o][1];
-		else
-			spec->vnode_lvol[VNID_SPK - VNODE_START_NID] = spec->ae7_out_vol[o][0];
-		if (ch)
-			spec->vnode_rswitch[VNID_SPK - VNODE_START_NID] = spec->ae7_out_sw[o][1];
-		else
-			spec->vnode_lswitch[VNID_SPK - VNODE_START_NID] = spec->ae7_out_sw[o][0];
-		snd_hda_codec_amp_update(codec, 0x02, ch, HDA_OUTPUT, 0,
-					 HDA_AMP_VOLMASK, spec->ae7_out_vol[o][ch]);
-		snd_hda_codec_amp_update(codec, spec->shared_out_nid, ch,
-					 HDA_OUTPUT, 0, HDA_AMP_MUTE,
-					 spec->ae7_out_sw[o][ch] ? 0 : HDA_AMP_MUTE);
+		val = spec->ae7_out_vol[o][ch];
+		if (!spec->ae7_out_sw[o][ch])
+			val |= HDA_AMP_MUTE;
+		snd_hda_codec_amp_update(codec, spec->dacs[0], ch, HDA_OUTPUT, 0,
+					 HDA_AMP_VOLMASK | HDA_AMP_MUTE, val);
 	}
 	if (spec->dsp_state == DSP_DOWNLOADED)
 		ca0132_alt_dsp_volume_put(codec, VNID_SPK);
@@ -5232,13 +5293,30 @@ static void ae7_out_apply(struct hda_codec *codec)
 		ae7_dac_volume_update(codec);
 }
 
+static void ae7_notify_output_select(struct hda_codec *codec)
+{
+	struct snd_kcontrol *kctl = snd_hda_find_mixer_ctl(codec,
+							   AE7_OUTPUT_SELECT);
+
+	if (kctl)
+		snd_ctl_notify(codec->card, SNDRV_CTL_EVENT_MASK_VALUE,
+			       &kctl->id);
+}
+
 /*
  * Switching outputs with the per-output switches, as PipeWire/PulseAudio's
  * standard headphone and line-out paths do: headphones when only Headphone
- * is on, speakers when only Front is on. Both off is a mute and both on a
- * transition, so neither changes the output. With HP/Speaker auto-detect
- * on, the jack decides.
+ * is on, speakers when only Front is on. Both off is a mute and both on
+ * keeps the output, so neither switches. With HP/Speaker auto-detect on,
+ * the jack decides.
+ *
+ * The switches are written one after the other, by a path switch as well
+ * as by the Master switch's followers (which pass through "only Front on"
+ * on the way from both off to both on), so they are evaluated from a work
+ * item once they have settled rather than on every write.
  */
+#define AE7_ROUTE_SETTLE_MS	50
+
 static void ae7_out_route(struct hda_codec *codec)
 {
 	struct ca0132_spec *spec = codec->spec;
@@ -5247,17 +5325,34 @@ static void ae7_out_route(struct hda_codec *codec)
 	bool lo = spec->ae7_out_sw[SPEAKER_OUT][0] ||
 		  spec->ae7_out_sw[SPEAKER_OUT][1];
 	unsigned int want = hp ? HEADPHONE_OUT : SPEAKER_OUT;
-	struct snd_kcontrol *kctl;
 
 	if (hp == lo || spec->vnode_lswitch[VNID_HP_ASEL - VNODE_START_NID] ||
 	    spec->out_enum_val == want)
 		return;
 	spec->out_enum_val = want;
 	ca0132_alt_select_out(codec);
-	kctl = snd_hda_find_mixer_ctl(codec, AE7_OUTPUT_SELECT);
-	if (kctl)
-		snd_ctl_notify(codec->card, SNDRV_CTL_EVENT_MASK_VALUE,
-			       &kctl->id);
+	ae7_notify_output_select(codec);
+}
+
+static void ae7_route_work(struct work_struct *work)
+{
+	struct ca0132_spec *spec = container_of(work, struct ca0132_spec,
+						ae7_route_work.work);
+
+	ae7_out_route(spec->codec);
+}
+
+/* The output __ca0132_alt_select_out() is going to select. */
+static int ae7_out_wanted(struct hda_codec *codec)
+{
+	struct ca0132_spec *spec = codec->spec;
+
+	if (!spec->vnode_lswitch[VNID_HP_ASEL - VNODE_START_NID])
+		return spec->out_enum_val;
+	if (snd_hda_jack_detect(codec, spec->unsol_tag_hp) ||
+	    snd_hda_jack_detect(codec, spec->unsol_tag_front_hp))
+		return HEADPHONE_OUT;
+	return SPEAKER_OUT;
 }
 
 /*
@@ -5266,25 +5361,34 @@ static void ae7_out_route(struct hda_codec *codec)
  * around that, but in Direct Mode the DSP is not in the path, so the DAC
  * kept playing into the switching relays and the headphones clicked. Mute
  * the DAC itself (its attenuators soft-ramp), switch, let the relays settle,
- * then restore the volume.
+ * then restore the volume. Selecting the output in use again (on resume,
+ * or for Play Enhancement) rewrites the same values and needs none of it.
  */
 static int ca0132_alt_select_out(struct hda_codec *codec)
 {
 	struct ca0132_spec *spec = codec->spec;
+	bool change;
 	int err;
 
 	if (ca0132_quirk(spec) != QUIRK_AE7)
 		return __ca0132_alt_select_out(codec);
 
-	scoped_guard(mutex, &spec->chipio_mutex) {
-		ca0113_mmio_command_set(codec, 0x48, 0x0f, 0xff);
-		ca0113_mmio_command_set(codec, 0x48, 0x10, 0xff);
+	guard(mutex)(&spec->ae7_out_mutex);
+	change = ae7_out_wanted(codec) != spec->cur_out_type;
+	if (change) {
+		scoped_guard(mutex, &spec->chipio_mutex) {
+			ca0113_mmio_command_set(codec, 0x48, 0x0f, 0xff);
+			ca0113_mmio_command_set(codec, 0x48, 0x10, 0xff);
+		}
+		msleep(30);
 	}
-	msleep(30);
 	err = __ca0132_alt_select_out(codec);
-	msleep(80);
+	if (change)
+		msleep(80);
 	ae7_out_apply(codec);
-	ae7_dac_volume_update(codec);
+	/* ae7_out_apply() sets the DAC volume itself when the DSP is bypassed. */
+	if (change && !spec->ae7_direct && spec->dsp_state == DSP_DOWNLOADED)
+		ae7_dac_volume_update(codec);
 	return err;
 }
 
@@ -5481,7 +5585,10 @@ static int ca0132_select_mic(struct hda_codec *codec)
  */
 static void ae7_mic_jack_set(struct hda_codec *codec, bool mic)
 {
-	snd_hda_set_pin_ctl_cache(codec, 0x12, mic ? PIN_VREF80 : PIN_IN);
+	struct ca0132_spec *spec = codec->spec;
+
+	snd_hda_set_pin_ctl_cache(codec, spec->input_pins[0],
+				  mic ? PIN_VREF80 : PIN_IN);
 }
 
 static int ca0132_alt_select_in(struct hda_codec *codec)
@@ -5518,7 +5625,6 @@ static int ca0132_alt_select_in(struct hda_codec *codec)
 			tmp = FLOAT_THREE;
 			break;
 		case QUIRK_AE7:
-			ca0113_mmio_command_set(codec, 0x30, 0x28, 0x00);
 			ae7_mic_jack_set(codec, true);
 			tmp = FLOAT_THREE;
 			chipio_set_conn_rate(codec, MEM_CONNID_MICIN2,
@@ -5579,7 +5685,6 @@ static int ca0132_alt_select_in(struct hda_codec *codec)
 			 * 0.0 (set below). The region2 switch 0x28 that the
 			 * AE-5 uses here has no effect on the AE-7.
 			 */
-			ca0113_mmio_command_set(codec, 0x30, 0x28, 0x00);
 			ae7_mic_jack_set(codec, false);
 			break;
 		default:
@@ -5950,9 +6055,9 @@ static void ae7_dac_volume_set(struct hda_codec *codec, int ch,
 	unsigned int vol, on;
 
 	/*
-	 * In Direct Mode the DSP, and with it the speaker volume, is
-	 * bypassed. Apply the speaker volume (1 dB steps, 90 = 0 dB, the
-	 * maximum, see ae7_limit_dac_volume()) and mute here instead.
+	 * In Direct Mode the DSP, and with it the output volume, is
+	 * bypassed. Apply the output volume (1 dB steps up to 0 dB, see
+	 * ae7_limit_dac_volume()) and mute here instead.
 	 */
 	if (spec->ae7_direct && att != 0xff) {
 		vol = ch ? spec->vnode_rvol[VNID_SPK - VNODE_START_NID] :
@@ -5961,8 +6066,8 @@ static void ae7_dac_volume_set(struct hda_codec *codec, int ch,
 			  spec->vnode_lswitch[VNID_SPK - VNODE_START_NID];
 		if (!on)
 			att = 0xff;
-		else if (vol < 90)
-			att = min(att + (90 - vol) * 2, 0xffU);
+		else if (vol < spec->ae7_out_0db)
+			att = min(att + (spec->ae7_out_0db - vol) * 2, 0xffU);
 	}
 
 	ca0113_mmio_command_set(codec, 0x48, 0x0f + ch, att);
@@ -6031,13 +6136,18 @@ static int ca0132_vnode_switch_set(struct snd_kcontrol *kcontrol,
 
 	if (nid == VNID_HP_ASEL) {
 		/*
-		 * Turning auto-detect off keeps the output in use, rather
-		 * than switching to a manual selection that may never have
-		 * been made (and switching the relays back and forth while a
-		 * saved state is restored).
+		 * On the AE-7, turning auto-detect off keeps the output in
+		 * use, which becomes the manual selection, rather than
+		 * switching to a selection that may never have been made:
+		 * that flipped the relays back and forth while a saved state
+		 * was restored.
 		 */
-		if (!spec->vnode_lswitch[VNID_HP_ASEL - VNODE_START_NID])
+		if (ca0132_quirk(spec) == QUIRK_AE7 &&
+		    !spec->vnode_lswitch[VNID_HP_ASEL - VNODE_START_NID]) {
 			spec->out_enum_val = spec->cur_out_type;
+			ae7_notify_output_select(codec);
+			return 1;
+		}
 		if (ca0132_use_alt_functions(spec))
 			ca0132_alt_select_out(codec);
 		else
@@ -6237,18 +6347,28 @@ static int ca0132_alt_effect_slider_put(struct snd_kcontrol *kcontrol,
 
 
 /*
- * Mic Boost for alternative ca0132 codecs: the input amplifier of the rear
- * mic pin, as a volume in 10 dB steps. The range comes from the pin's
- * amplifier capabilities (0 to 20 dB on the AE-7). No boost is applied
- * while the input is set to line in.
+ * Mic Boost Enum for alternative ca0132 codecs. I didn't like that the original
+ * only has off or full 30 dB, and didn't like making a volume slider that has
+ * traditional 0-100 in alsamixer that goes in big steps. I like enum better.
  */
-static int ca0132_alt_mic_boost_max(struct hda_codec *codec)
-{
-	struct ca0132_spec *spec = codec->spec;
-	unsigned int caps = query_amp_caps(codec, spec->input_pins[0],
-					   HDA_INPUT);
+#define MIC_BOOST_NUM_OF_STEPS 4
+#define MIC_BOOST_ENUM_MAX_STRLEN 10
 
-	return (caps & AC_AMPCAP_NUM_STEPS) >> AC_AMPCAP_NUM_STEPS_SHIFT;
+static int ca0132_alt_mic_boost_info(struct snd_kcontrol *kcontrol,
+				 struct snd_ctl_elem_info *uinfo)
+{
+	const char *sfx = "dB";
+	char namestr[SNDRV_CTL_ELEM_ID_NAME_MAXLEN];
+
+	uinfo->type = SNDRV_CTL_ELEM_TYPE_ENUMERATED;
+	uinfo->count = 1;
+	uinfo->value.enumerated.items = MIC_BOOST_NUM_OF_STEPS;
+	if (uinfo->value.enumerated.item >= MIC_BOOST_NUM_OF_STEPS)
+		uinfo->value.enumerated.item = MIC_BOOST_NUM_OF_STEPS - 1;
+	snprintf(namestr, sizeof(namestr), "%d %s",
+		 (uinfo->value.enumerated.item * 10), sfx);
+	strscpy(uinfo->value.enumerated.name, namestr);
+	return 0;
 }
 
 static int ca0132_alt_mic_boost_get(struct snd_kcontrol *kcontrol,
@@ -6257,7 +6377,7 @@ static int ca0132_alt_mic_boost_get(struct snd_kcontrol *kcontrol,
 	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
 	struct ca0132_spec *spec = codec->spec;
 
-	ucontrol->value.integer.value[0] = spec->mic_boost_enum_val;
+	ucontrol->value.enumerated.item[0] = spec->mic_boost_enum_val;
 	return 0;
 }
 
@@ -6266,14 +6386,61 @@ static int ca0132_alt_mic_boost_put(struct snd_kcontrol *kcontrol,
 {
 	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
 	struct ca0132_spec *spec = codec->spec;
+	int sel = ucontrol->value.enumerated.item[0];
+	unsigned int items = MIC_BOOST_NUM_OF_STEPS;
+
+	if (sel >= items)
+		return 0;
+
+	codec_dbg(codec, "ca0132_alt_mic_boost: boost=%d\n",
+		    sel);
+
+	spec->mic_boost_enum_val = sel;
+
+	if (spec->in_enum_val != REAR_LINE_IN)
+		ca0132_alt_mic_boost_set(codec, spec->mic_boost_enum_val);
+
+	return 1;
+}
+
+/*
+ * On the AE-7, Mic Boost is instead a volume in 10 dB steps, limited to the
+ * range of the rear mic pin's input amplifier (0 to 20 dB), which
+ * PipeWire/PulseAudio can use as part of the input gain. No boost is
+ * applied while the input is set to line in.
+ */
+static int ae7_mic_boost_max(struct hda_codec *codec)
+{
+	struct ca0132_spec *spec = codec->spec;
+	unsigned int caps = query_amp_caps(codec, spec->input_pins[0],
+					   HDA_INPUT);
+
+	return (caps & AC_AMPCAP_NUM_STEPS) >> AC_AMPCAP_NUM_STEPS_SHIFT;
+}
+
+static int ae7_mic_boost_get(struct snd_kcontrol *kcontrol,
+			     struct snd_ctl_elem_value *ucontrol)
+{
+	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
+	struct ca0132_spec *spec = codec->spec;
+
+	ucontrol->value.integer.value[0] = spec->mic_boost_enum_val;
+	return 0;
+}
+
+static int ae7_mic_boost_put(struct snd_kcontrol *kcontrol,
+			     struct snd_ctl_elem_value *ucontrol)
+{
+	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
+	struct ca0132_spec *spec = codec->spec;
 	long val = ucontrol->value.integer.value[0];
 
-	if (val < 0 || val > ca0132_alt_mic_boost_max(codec))
+	if (val < 0 || val > ae7_mic_boost_max(codec))
 		return -EINVAL;
 	if (val == spec->mic_boost_enum_val)
 		return 0;
 
-	codec_dbg(codec, "ca0132_alt_mic_boost: boost=%ld\n", val);
+	codec_dbg(codec, "ae7_mic_boost: boost=%ld\n", val);
 
 	spec->mic_boost_enum_val = val;
 
@@ -6401,11 +6568,14 @@ static int ca0132_alt_input_source_info(struct snd_kcontrol *kcontrol,
 {
 	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
 	struct ca0132_spec *spec = codec->spec;
+	const char *const *names = in_src_str;
 	unsigned int items = IN_SRC_NUM_OF_INPUTS;
 
 	/* The AE-7 has no front microphone, see ca0132_alt_input_source_put. */
-	if (ca0132_quirk(spec) == QUIRK_AE7)
-		items = 2;
+	if (ca0132_quirk(spec) == QUIRK_AE7) {
+		names = ae7_in_src_str;
+		items = ARRAY_SIZE(ae7_in_src_str);
+	}
 
 	uinfo->type = SNDRV_CTL_ELEM_TYPE_ENUMERATED;
 	uinfo->count = 1;
@@ -6413,7 +6583,7 @@ static int ca0132_alt_input_source_info(struct snd_kcontrol *kcontrol,
 	if (uinfo->value.enumerated.item >= items)
 		uinfo->value.enumerated.item = items - 1;
 	strscpy(uinfo->value.enumerated.name,
-			in_src_str[uinfo->value.enumerated.item]);
+		names[uinfo->value.enumerated.item]);
 	return 0;
 }
 
@@ -6587,28 +6757,12 @@ static int ca0132_alt_svm_setting_get(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
-static int ca0132_alt_svm_setting_put(struct snd_kcontrol *kcontrol,
-				struct snd_ctl_elem_value *ucontrol)
+static void ca0132_alt_svm_setting_set(struct hda_codec *codec, int sel)
 {
-	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
-	struct ca0132_spec *spec = codec->spec;
-	int sel = ucontrol->value.enumerated.item[0];
-	unsigned int items = NUM_OF_SVM_SETTINGS;
 	unsigned int idx = SMART_VOLUME - EFFECT_START_NID;
 	unsigned int tmp;
 
-	if (sel >= items)
-		return 0;
-
-	codec_dbg(codec, "ca0132_alt_svm_setting: sel=%d, preset=%s\n",
-		    sel, out_svm_set_enum_str[sel]);
-
-	spec->smart_volume_setting = sel;
-
 	switch (sel) {
-	case 0:
-		tmp = FLOAT_ZERO;
-		break;
 	case 1:
 		tmp = FLOAT_ONE;
 		break;
@@ -6622,6 +6776,24 @@ static int ca0132_alt_svm_setting_put(struct snd_kcontrol *kcontrol,
 	/* Req 2 is the Smart Volume Setting req. */
 	dspio_set_uint_param(codec, ca0132_effects[idx].mid,
 			ca0132_effects[idx].reqs[2], tmp);
+}
+
+static int ca0132_alt_svm_setting_put(struct snd_kcontrol *kcontrol,
+				      struct snd_ctl_elem_value *ucontrol)
+{
+	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
+	struct ca0132_spec *spec = codec->spec;
+	int sel = ucontrol->value.enumerated.item[0];
+	unsigned int items = NUM_OF_SVM_SETTINGS;
+
+	if (sel >= items)
+		return 0;
+
+	codec_dbg(codec, "ca0132_alt_svm_setting: sel=%d, preset=%s\n",
+		  sel, out_svm_set_enum_str[sel]);
+
+	spec->smart_volume_setting = sel;
+	ca0132_alt_svm_setting_set(codec, sel);
 	return 1;
 }
 
@@ -6651,12 +6823,26 @@ static int ca0132_alt_eq_preset_get(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
+static int ca0132_alt_eq_preset_set(struct hda_codec *codec, int sel)
+{
+	int i, err;
+
+	for (i = 0; i < EQ_PRESET_MAX_PARAM_COUNT; i++) {
+		err = dspio_set_uint_param(codec, ca0132_alt_eq_enum.mid,
+					   ca0132_alt_eq_enum.reqs[i],
+					   ca0132_alt_eq_presets[sel].vals[i]);
+		if (err < 0)
+			return err;
+	}
+
+	return 0;
+}
+
 static int ca0132_alt_eq_preset_put(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_value *ucontrol)
 {
 	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
 	struct ca0132_spec *spec = codec->spec;
-	int i, err = 0;
 	int sel = ucontrol->value.enumerated.item[0];
 	unsigned int items = ARRAY_SIZE(ca0132_alt_eq_presets);
 
@@ -6669,15 +6855,7 @@ static int ca0132_alt_eq_preset_put(struct snd_kcontrol *kcontrol,
 	 * Idx 0 is default.
 	 * Default needs to qualify with CrystalVoice state.
 	 */
-	for (i = 0; i < EQ_PRESET_MAX_PARAM_COUNT; i++) {
-		err = dspio_set_uint_param(codec, ca0132_alt_eq_enum.mid,
-				ca0132_alt_eq_enum.reqs[i],
-				ca0132_alt_eq_presets[sel].vals[i]);
-		if (err < 0)
-			break;
-	}
-
-	if (err >= 0)
+	if (ca0132_alt_eq_preset_set(codec, sel) >= 0)
 		spec->eq_preset_val = sel;
 
 	return 1;
@@ -6708,12 +6886,32 @@ static int ca0132_voicefx_get(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
+/*
+ * Idx 0 is default.
+ * Default needs to qualify with CrystalVoice state.
+ */
+static int ca0132_voicefx_preset_set(struct hda_codec *codec, int sel)
+{
+	int i, err;
+
+	for (i = 0; i < VOICEFX_MAX_PARAM_COUNT; i++) {
+		err = dspio_set_uint_param(codec, ca0132_voicefx.mid,
+					   ca0132_voicefx.reqs[i],
+					   ca0132_voicefx_presets[sel].vals[i]);
+		if (err < 0)
+			return err;
+	}
+
+	/* enable voice fx */
+	ca0132_voicefx_set(codec, (sel ? 1 : 0));
+	return 0;
+}
+
 static int ca0132_voicefx_put(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_value *ucontrol)
 {
 	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
 	struct ca0132_spec *spec = codec->spec;
-	int i, err = 0;
 	int sel = ucontrol->value.enumerated.item[0];
 
 	if (sel >= ARRAY_SIZE(ca0132_voicefx_presets))
@@ -6722,23 +6920,8 @@ static int ca0132_voicefx_put(struct snd_kcontrol *kcontrol,
 	codec_dbg(codec, "ca0132_voicefx_put: sel=%d, preset=%s\n",
 		    sel, ca0132_voicefx_presets[sel].name);
 
-	/*
-	 * Idx 0 is default.
-	 * Default needs to qualify with CrystalVoice state.
-	 */
-	for (i = 0; i < VOICEFX_MAX_PARAM_COUNT; i++) {
-		err = dspio_set_uint_param(codec, ca0132_voicefx.mid,
-				ca0132_voicefx.reqs[i],
-				ca0132_voicefx_presets[sel].vals[i]);
-		if (err < 0)
-			break;
-	}
-
-	if (err >= 0) {
+	if (ca0132_voicefx_preset_set(codec, sel) >= 0)
 		spec->voicefx_val = sel;
-		/* enable voice fx */
-		ca0132_voicefx_set(codec, (sel ? 1 : 0));
-	}
 
 	return 1;
 }
@@ -6823,8 +7006,6 @@ static int ca0132_switch_put(struct snd_kcontrol *kcontrol,
 			spec->vnode_rswitch[nid - VNODE_START_NID] = *valp;
 			valp++;
 		}
-		if (nid == VNID_SPK && spec->ae7_direct)
-			ae7_dac_volume_update(codec);
 		return ca0132_vnode_switch_set(kcontrol, ucontrol);
 	}
 
@@ -6917,6 +7098,12 @@ static void ca0132_alt_dsp_volume_put(struct hda_codec *codec, hda_nid_t nid)
 	else
 		dsp_dir = DSP_VOL_IN;
 
+	/* In Direct Mode the DSP is bypassed and the DAC carries the volume. */
+	if (nid == VNID_SPK && spec->ae7_direct) {
+		ae7_dac_volume_update(codec);
+		return;
+	}
+
 	lookup_val = spec->vnode_lvol[nid - VNODE_START_NID];
 
 	dspio_set_uint_param(codec,
@@ -6934,9 +7121,6 @@ static void ca0132_alt_dsp_volume_put(struct hda_codec *codec, hda_nid_t nid)
 	dspio_set_uint_param(codec,
 		ca0132_alt_vol_ctls[dsp_dir].mid,
 		ca0132_alt_vol_ctls[dsp_dir].reqs[2], FLOAT_ZERO);
-
-	if (nid == VNID_SPK && spec->ae7_direct)
-		ae7_dac_volume_update(codec);
 }
 
 static int ca0132_volume_info(struct snd_kcontrol *kcontrol,
@@ -7341,14 +7525,27 @@ static int ca0132_alt_add_input_enum(struct hda_codec *codec)
  */
 static int ca0132_alt_add_mic_boost_enum(struct hda_codec *codec)
 {
+	struct snd_kcontrol_new knew =
+		HDA_CODEC_MUTE_MONO("Mic Boost Capture Switch",
+				    MIC_BOOST_ENUM, 1, 0, HDA_INPUT);
+	knew.info = ca0132_alt_mic_boost_info;
+	knew.get = ca0132_alt_mic_boost_get;
+	knew.put = ca0132_alt_mic_boost_put;
+	return snd_hda_ctl_add(codec, MIC_BOOST_ENUM,
+				snd_ctl_new1(&knew, codec));
+
+}
+
+/* The info and dB range come from the pin amplifier capabilities. */
+static int ae7_add_mic_boost_volume(struct hda_codec *codec)
+{
 	struct ca0132_spec *spec = codec->spec;
-	/* info and dB range come from the pin amplifier capabilities */
 	struct snd_kcontrol_new knew =
 		HDA_CODEC_VOLUME_MONO("Mic Boost Capture Volume",
 				      spec->input_pins[0], 1, 0, HDA_INPUT);
 
-	knew.get = ca0132_alt_mic_boost_get;
-	knew.put = ca0132_alt_mic_boost_put;
+	knew.get = ae7_mic_boost_get;
+	knew.put = ae7_mic_boost_put;
 	return snd_hda_ctl_add(codec, MIC_BOOST_ENUM,
 			       snd_ctl_new1(&knew, codec));
 }
@@ -7478,7 +7675,8 @@ static int ae7_direct_switch_put(struct snd_kcontrol *kcontrol,
 {
 	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
 
-	if (ucontrol->value.integer.value[0] > 1)
+	if (ucontrol->value.integer.value[0] < 0 ||
+	    ucontrol->value.integer.value[0] > 1)
 		return -EINVAL;
 
 	CLASS(snd_hda_power, pm)(codec);
@@ -7519,7 +7717,7 @@ static int ae7_add_dac_volume(struct hda_codec *codec)
 static int ae7_add_led_switch(struct hda_codec *codec)
 {
 	struct snd_kcontrol_new knew =
-		CA0132_CODEC_MUTE_MONO("AE-7: LED",
+		CA0132_CODEC_MUTE_MONO("AE-7: LED Switch",
 				       AE7_LED_SWITCH, 1, HDA_OUTPUT);
 
 	return snd_hda_ctl_add(codec, AE7_LED_SWITCH,
@@ -7656,7 +7854,7 @@ static int ca0132_alt_add_speaker_calibration(struct hda_codec *codec)
 	static const char * const names[] = {
 		[CALIB_CTL_LEVEL] = "Speaker Calibration Playback Volume",
 		[CALIB_CTL_INVERT] = "Speaker Calibration Invert Playback Switch",
-		[CALIB_CTL_DELAY] = "Speaker Calibration Delay (us)",
+		[CALIB_CTL_DELAY] = "Speaker Calibration Delay",
 	};
 	struct snd_kcontrol_new knew = {
 		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
@@ -7830,7 +8028,8 @@ static int ae7_out_sw_put(struct snd_kcontrol *kcontrol,
 	CLASS(snd_hda_power, pm)(codec);
 	if (o == spec->cur_out_type)
 		ae7_out_apply(codec);
-	ae7_out_route(codec);
+	mod_delayed_work(system_percpu_wq, &spec->ae7_route_work,
+			 msecs_to_jiffies(AE7_ROUTE_SETTLE_MS));
 	return 1;
 }
 
@@ -7931,11 +8130,11 @@ static int ca0132_build_controls(struct hda_codec *codec)
 	}
 	/* Setup vmaster with surround followers for desktop ca0132 devices */
 	if (ca0132_use_alt_functions(spec)) {
-		snd_hda_set_vmaster_tlv(codec, spec->dacs[0], HDA_OUTPUT,
-					spec->tlv);
 		const char * const *pfxs = ca0132_quirk(spec) == QUIRK_AE7 ?
 			ae7_follower_pfxs : ca0132_alt_follower_pfxs;
 
+		snd_hda_set_vmaster_tlv(codec, spec->dacs[0], HDA_OUTPUT,
+					spec->tlv);
 		snd_hda_add_vmaster(codec, "Master Playback Volume",
 					spec->tlv, pfxs,
 					"Playback Volume", 0);
@@ -8046,7 +8245,10 @@ static int ca0132_build_controls(struct hda_codec *codec)
 		err = ca0132_alt_add_bass_redirection_switch(codec);
 		if (err < 0)
 			return err;
-		err = ca0132_alt_add_mic_boost_enum(codec);
+		if (ca0132_quirk(spec) == QUIRK_AE7)
+			err = ae7_add_mic_boost_volume(codec);
+		else
+			err = ca0132_alt_add_mic_boost_enum(codec);
 		if (err < 0)
 			return err;
 		/*
@@ -8194,6 +8396,7 @@ static int ca0132_build_pcms(struct hda_codec *codec)
 {
 	struct ca0132_spec *spec = codec->spec;
 	struct hda_pcm *info;
+	int err;
 
 	info = snd_hda_codec_pcm_new(codec, "CA0132 Analog");
 	if (!info)
@@ -8211,8 +8414,11 @@ static int ca0132_build_pcms(struct hda_codec *codec)
 		struct hda_pcm_stream *pb = &info->stream[SNDRV_PCM_STREAM_PLAYBACK];
 
 		/* 192 kHz is only allowed in Direct Mode, see the open op. */
-		snd_hda_query_supported_pcm(codec, pb->nid, &pb->rates,
-					    &pb->formats, NULL, &pb->maxbps);
+		err = snd_hda_query_supported_pcm(codec, pb->nid, &pb->rates,
+						  &pb->formats, &pb->subformats,
+						  &pb->maxbps);
+		if (err < 0)
+			return err;
 		pb->rates |= SNDRV_PCM_RATE_192000;
 	}
 	info->stream[SNDRV_PCM_STREAM_CAPTURE] = ca0132_pcm_analog_capture;
@@ -8449,13 +8655,18 @@ static void ca0132_init_analog_mic2(struct hda_codec *codec)
 static void ae7_limit_dac_volume(struct hda_codec *codec)
 {
 	struct ca0132_spec *spec = codec->spec;
-	unsigned int caps, ofs;
+	unsigned int caps, ofs, i, ch;
 
 	caps = query_amp_caps(codec, spec->dacs[0], HDA_OUTPUT);
 	ofs = (caps & AC_AMPCAP_OFFSET) >> AC_AMPCAP_OFFSET_SHIFT;
 	caps &= ~AC_AMPCAP_NUM_STEPS;
 	caps |= ofs << AC_AMPCAP_NUM_STEPS_SHIFT;
 	snd_hda_override_amp_caps(codec, spec->dacs[0], HDA_OUTPUT, caps);
+	spec->ae7_out_0db = ofs;
+	for (i = 0; i < NUM_OF_OUTPUTS; i++)
+		for (ch = 0; ch < 2; ch++)
+			spec->ae7_out_vol[i][ch] =
+				min_t(unsigned int, spec->ae7_out_vol[i][ch], ofs);
 }
 
 static void ca0132_refresh_widget_caps(struct hda_codec *codec)
@@ -8694,6 +8905,9 @@ static void ca0132_alt_init_speaker_tuning(struct hda_codec *codec)
 
 	for (i = 0; i < CALIB_CHANNELS; i++)
 		ca0132_alt_calib_set_delay(codec, i, values[i]);
+
+	/* These are the headphone settings of ca0132_alt_set_speaker_calibration(). */
+	spec->calib_out = HEADPHONE_OUT;
 }
 
 /*
@@ -9173,7 +9387,11 @@ static void ae7_direct_link_clock_no_mutex(struct hda_codec *codec,
 	chipio_write_no_mutex(codec, 0x189028, 0x0002000f);
 }
 
-/* Second PLL, used for the 44.1 kHz rate family. */
+/*
+ * Second PLL, used for the 44.1 kHz rate family. PLL PMU register 0x04 bit
+ * 7 is set with it; leaving it set for the 48 kHz family has no effect on
+ * the output (measured), so it is not touched again.
+ */
 static const struct ae7_direct_pll_cfg {
 	unsigned int rate;
 	unsigned int step;
@@ -9192,7 +9410,6 @@ static void ae7_direct_pll_no_mutex(struct hda_codec *codec,
 				    unsigned int rate)
 {
 	const struct ae7_direct_pll_cfg *pll = &ae7_direct_pll_cfgs[1];
-	bool fam44 = !(rate % 44100);
 	unsigned int i, reg;
 
 	for (i = 0; i < ARRAY_SIZE(ae7_direct_pll_cfgs); i++)
@@ -9204,8 +9421,7 @@ static void ae7_direct_pll_no_mutex(struct hda_codec *codec,
 	chipio_8051_write_pll_pmu_no_mutex(codec, 0x01, 0x17);
 	chipio_8051_write_pll_pmu_no_mutex(codec, 0x43, 0x06);
 	reg = ae7_pll_pmu_read_no_mutex(codec, 0x04);
-	reg = fam44 ? reg | 0x80 : reg & 0x7f;
-	chipio_8051_write_pll_pmu_no_mutex(codec, 0x04, reg);
+	chipio_8051_write_pll_pmu_no_mutex(codec, 0x04, reg | 0x80);
 	chipio_write_no_mutex(codec, 0x18a020, (pll->step << 6) | 0x2);
 	chipio_write_no_mutex(codec, 0x18a024, pll->cfg);
 	chipio_write_no_mutex(codec, 0x18a028, pll->div);
@@ -9238,25 +9454,36 @@ static void ae7_direct_slot_remap_no_mutex(struct hda_codec *codec,
  * enable a stream that is off, and turn one off by bringing the count back
  * to zero. The count survives a driver reload.
  */
-static unsigned int ae7_stream_count_no_mutex(struct hda_codec *codec,
-					      unsigned int stream)
+#define AE7_STREAM_COUNT_MAX	8
+
+static int ae7_stream_count_no_mutex(struct hda_codec *codec,
+				     unsigned int stream)
 {
-	return ae7_exram_read_no_mutex(codec, 0x734 + 10 * stream);
+	unsigned int count;
+
+	count = ae7_exram_read_no_mutex(codec, 0x734 + 10 * stream);
+	/* A failed read comes back as all ones. */
+	if (count > AE7_STREAM_COUNT_MAX) {
+		codec_dbg(codec, "stream %u: bad enable count %u\n",
+			  stream, count);
+		return -EIO;
+	}
+	return count;
 }
 
 static void ae7_stream_on_no_mutex(struct hda_codec *codec,
 				   unsigned int stream)
 {
-	if (!ae7_stream_count_no_mutex(codec, stream))
+	if (ae7_stream_count_no_mutex(codec, stream) == 0)
 		chipio_set_stream_control(codec, stream, 1);
 }
 
 static void ae7_stream_off_no_mutex(struct hda_codec *codec,
 				    unsigned int stream)
 {
-	unsigned int count = ae7_stream_count_no_mutex(codec, stream);
+	int count = ae7_stream_count_no_mutex(codec, stream);
 
-	while (count--)
+	while (count-- > 0)
 		chipio_set_stream_control(codec, stream, 0);
 }
 
@@ -9323,15 +9550,20 @@ static void ae7_prime_work(struct work_struct *work)
 						ae7_prime_work.work);
 	struct hda_codec *codec = spec->codec;
 	struct snd_pcm_substream *substream;
+	unsigned int delay;
 
 	guard(mutex)(&spec->ae7_direct_mutex);
 	substream = spec->ae7_substream;
-	if (spec->ae7_direct || !substream)
+	if (spec->ae7_direct || !substream) {
+		/* no first DSP stream to re-align: prime the next one again */
+		spec->ae7_dsp_primed = 0;
 		return;
+	}
 	if (substream->runtime->state != SNDRV_PCM_STATE_RUNNING) {
-		if (++spec->ae7_prime_tries < 50)
-			schedule_delayed_work(&spec->ae7_prime_work,
-					      msecs_to_jiffies(100));
+		/* a prepared stream may start much later; keep looking */
+		delay = ++spec->ae7_prime_tries < 50 ? 100 : 1000;
+		schedule_delayed_work(&spec->ae7_prime_work,
+				      msecs_to_jiffies(delay));
 		return;
 	}
 	snd_hda_codec_cleanup_stream(codec, spec->dacs[0]);
@@ -9489,6 +9721,9 @@ static int ae7_direct_set(struct hda_codec *codec, bool on)
 	guard(mutex)(&spec->ae7_direct_mutex);
 	if (spec->ae7_direct == on)
 		return 0;
+	/* The routing below builds on the DSP setup. */
+	if (spec->dsp_state != DSP_DOWNLOADED)
+		return -ENODEV;
 
 	rate = spec->ae7_play_rate;
 	channels = spec->ae7_play_channels;
@@ -9508,7 +9743,13 @@ static int ae7_direct_set(struct hda_codec *codec, bool on)
 		snd_hda_codec_cleanup_stream(codec, spec->dacs[0]);
 	ae7_direct_set_routing(codec, on);
 	if (!on && rate) {
+		/*
+		 * The host stream keeps running through this, so the priming
+		 * assignment is not the clean one ae7_dsp_prime() wants: do
+		 * it again before the next stream.
+		 */
 		ae7_dsp_prime(codec, spec->ae7_stream_tag, spec->ae7_stream_fmt);
+		spec->ae7_dsp_primed = 0;
 		ae7_dsp_align(codec);
 		snd_hda_codec_setup_stream(codec, spec->dacs[0],
 					   spec->ae7_stream_tag, 0,
@@ -9516,7 +9757,10 @@ static int ae7_direct_set(struct hda_codec *codec, bool on)
 	}
 	if (on && rate)
 		ae7_direct_start(codec, rate, channels);
-	ae7_dac_volume_update(codec);
+	/* The volume moves between the DSP and the DAC with the mode. */
+	ae7_out_apply(codec);
+	if (!on)
+		ae7_dac_volume_update(codec);
 	ae7_set_dsp_ctls_active(codec, !on);
 	return 1;
 }
@@ -9530,21 +9774,24 @@ static int ae7_direct_set(struct hda_codec *codec, bool on)
 static void ca0132_setup_effects(struct hda_codec *codec)
 {
 	struct ca0132_spec *spec = codec->spec;
-	unsigned int val;
 	int num_fx, idx, i;
 
-	/* out, in effects + voicefx */
+	/* out, in effects + voicefx: the parameter defaults */
 	num_fx = OUT_EFFECTS_COUNT + IN_EFFECTS_COUNT + 1;
-	for (idx = 0; idx < num_fx; idx++) {
-		for (i = 0; i <= ca0132_effects[idx].params; i++) {
-			val = ca0132_effects[idx].def_vals[i];
-			if (i == 0 && idx < OUT_EFFECTS_COUNT + IN_EFFECTS_COUNT)
-				val = spec->effects_switch[idx] ?
-					FLOAT_ONE : FLOAT_ZERO;
+	for (idx = 0; idx < num_fx; idx++)
+		for (i = 1; i <= ca0132_effects[idx].params; i++)
 			dspio_set_uint_param(codec, ca0132_effects[idx].mid,
-					     ca0132_effects[idx].reqs[i], val);
-		}
-	}
+					     ca0132_effects[idx].reqs[i],
+					     ca0132_effects[idx].def_vals[i]);
+	/*
+	 * The on/off states as the switches have them, subject to the same
+	 * conditions as when they are switched (Play Enhancement,
+	 * CrystalVoice, the input in use).
+	 */
+	for (idx = 0; idx < OUT_EFFECTS_COUNT + IN_EFFECTS_COUNT; idx++)
+		ca0132_effects_set(codec, EFFECT_START_NID + idx,
+				   spec->effects_switch[idx]);
+	ca0132_voicefx_preset_set(codec, spec->voicefx_val);
 
 	if (!ca0132_use_alt_controls(spec))
 		return;
@@ -9555,6 +9802,8 @@ static void ca0132_setup_effects(struct hda_codec *codec)
 					  spec->fx_ctl_val[i]);
 	ca0132_alt_slider_ctl_set(codec, XBASS_XOVER, float_xbass_xover_lookup,
 				  spec->xbass_xover_freq);
+	ca0132_alt_eq_preset_set(codec, spec->eq_preset_val);
+	ca0132_alt_svm_setting_set(codec, spec->smart_volume_setting);
 }
 
 /*
@@ -10254,8 +10503,8 @@ static bool ca0132_download_dsp_images(struct hda_codec *codec)
 	case QUIRK_R3D:
 	case QUIRK_AE5:
 	case QUIRK_AE7:
-		if (firmware_request_nowarn(&fw_entry, DESKTOP_EFX_FILE,
-					    codec->card->dev) != 0)
+		if (request_firmware(&fw_entry, DESKTOP_EFX_FILE,
+					codec->card->dev) != 0)
 			codec_dbg(codec, "Desktop firmware not found.");
 		else
 			codec_info(codec, "using DSP firmware %s\n",
@@ -10450,9 +10699,12 @@ static void ca0132_init_chip(struct hda_codec *codec)
 	struct ca0132_spec *spec = codec->spec;
 	int num_fx;
 	int i;
+	unsigned int on;
 
 	mutex_init(&spec->chipio_mutex);
+	mutex_init(&spec->ca0113_mmio_mutex);
 	mutex_init(&spec->ae7_direct_mutex);
+	mutex_init(&spec->ae7_out_mutex);
 #if IS_ENABLED(CONFIG_SND_HDA_DSP_LOADER)
 	mutex_init(&spec->ae5_strip_mutex);
 	spec->ae5_strip_cur_num_leds = 10;
@@ -10490,9 +10742,11 @@ static void ca0132_init_chip(struct hda_codec *codec)
 	}
 	spec->ae7_dac_vol[0] = AE7_DAC_VOL_DEFAULT;
 	spec->ae7_dac_vol[1] = AE7_DAC_VOL_DEFAULT;
+	spec->ae7_out_0db = 0x5a; /* until the amp caps are read */
 
 	memcpy(spec->calib_delay_us, ca0132_alt_default_delay_us(spec),
 	       sizeof(spec->calib_delay_us));
+	spec->calib_out = -1;
 
 	for (i = 0; i < VNODES_COUNT; i++) {
 		spec->vnode_lvol[i] = 0x5a;
@@ -10502,13 +10756,17 @@ static void ca0132_init_chip(struct hda_codec *codec)
 	}
 
 	/*
-	 * All effects start off, so the output is not processed unless an
-	 * effect is enabled. ca0132_setup_effects() sends these states to
-	 * the DSP.
+	 * With the alternative controls all effects start off, so the
+	 * output is not processed unless an effect is enabled; the other
+	 * codecs keep the defaults in ca0132_effects[].
+	 * ca0132_setup_effects() sends these states to the DSP.
 	 */
 	num_fx = OUT_EFFECTS_COUNT + IN_EFFECTS_COUNT;
-	for (i = 0; i < num_fx; i++)
-		spec->effects_switch[i] = 0;
+	for (i = 0; i < num_fx; i++) {
+		on = (unsigned int)ca0132_effects[i].reqs[0];
+		spec->effects_switch[i] =
+			!ca0132_use_alt_controls(spec) && on ? 1 : 0;
+	}
 	/*
 	 * Sets defaults for the effect slider controls, only for alternative
 	 * ca0132 codecs. Also sets x-bass crossover frequency to 80hz.
@@ -11324,6 +11582,7 @@ static void ca0132_free(struct hda_codec *codec)
 
 	cancel_delayed_work_sync(&spec->unsol_hp_work);
 	cancel_delayed_work_sync(&spec->ae7_prime_work);
+	cancel_delayed_work_sync(&spec->ae7_route_work);
 	snd_hda_power_up(codec);
 	if (spec->ae7_pm_held) {
 		snd_hda_power_down(codec);
@@ -11809,6 +12068,7 @@ static int ca0132_codec_probe(struct hda_codec *codec,
 
 	INIT_DELAYED_WORK(&spec->unsol_hp_work, ca0132_unsol_hp_delayed);
 	INIT_DELAYED_WORK(&spec->ae7_prime_work, ae7_prime_work);
+	INIT_DELAYED_WORK(&spec->ae7_route_work, ae7_route_work);
 
 	ca0132_init_chip(codec);
 
@@ -11892,6 +12152,7 @@ static int ca0132_codec_suspend(struct hda_codec *codec)
 
 	cancel_delayed_work_sync(&spec->unsol_hp_work);
 	cancel_delayed_work_sync(&spec->ae7_prime_work);
+	cancel_delayed_work_sync(&spec->ae7_route_work);
 	return 0;
 }
 
