@@ -328,5 +328,5 @@ index e691af4bb..70b5d2d0f 100644
  	memcpy(spec->calib_delay_us, ca0132_alt_default_delay_us(spec),
  	       sizeof(spec->calib_delay_us));
 -- 
-2.43.0
+2.53.0
 

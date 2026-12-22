@@ -89,5 +89,5 @@ index 70b5d2d0f..8f52ff57b 100644
  	case QUIRK_R3DI:
  		spec->num_outputs = 2;
 -- 
-2.43.0
+2.53.0
 

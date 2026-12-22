@@ -1188,6 +1188,7 @@ struct ca0132_spec {
 	unsigned int ae7_stream_tag;
 	unsigned int ae7_stream_fmt;
 	unsigned char ae7_dsp_primed;
+	unsigned int ae7_primed_fmt;
 	unsigned char ae7_pm_held;
 	struct snd_pcm_substream *ae7_substream;
 	struct delayed_work ae7_prime_work;
@@ -9520,13 +9521,17 @@ static void ae7_dsp_align(struct hda_codec *codec)
  * before the first DSP playback after a setup, assign the converter its
  * stream once with nothing behind it and take it away again; this has to
  * happen at playback time, doing it at the end of the setup does not work.
+ * The chip keeps the sample width of that assignment: a stream of another
+ * width gets the garbage again, so prime again when the format changes.
  */
 static void ae7_dsp_prime(struct hda_codec *codec, unsigned int stream_tag,
 			  unsigned int format)
 {
 	struct ca0132_spec *spec = codec->spec;
 
-	if (spec->ae7_dsp_primed || spec->dsp_state != DSP_DOWNLOADED)
+	if (spec->dsp_state != DSP_DOWNLOADED)
+		return;
+	if (spec->ae7_dsp_primed && spec->ae7_primed_fmt == format)
 		return;
 	scoped_guard(mutex, &spec->chipio_mutex) {
 		ae7_stream_off_no_mutex(codec, 0x05);
@@ -9542,6 +9547,7 @@ static void ae7_dsp_prime(struct hda_codec *codec, unsigned int stream_tag,
 	spec->ae7_prime_tries = 0;
 	schedule_delayed_work(&spec->ae7_prime_work, msecs_to_jiffies(100));
 	spec->ae7_dsp_primed = 1;
+	spec->ae7_primed_fmt = format;
 }
 
 static void ae7_prime_work(struct work_struct *work)
