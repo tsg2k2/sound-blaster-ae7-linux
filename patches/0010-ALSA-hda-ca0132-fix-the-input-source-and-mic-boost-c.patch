@@ -1,4 +1,4 @@
-From 1bec65f55f7f9b4c41acc4366e8403d0f12e67af Mon Sep 17 00:00:00 2001
+From 7ade287a81a96609f27413fe85a0af4908129c17 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:45:01 -0400
 Subject: [PATCH 10/11] ALSA: hda/ca0132: fix the input source and mic boost
@@ -65,7 +65,7 @@ Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
  1 file changed, 111 insertions(+), 19 deletions(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index b2581b57c..2d0bd41dc 100644
+index 7a96b7e6f..659b9b20a 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
 @@ -99,6 +99,12 @@ enum {

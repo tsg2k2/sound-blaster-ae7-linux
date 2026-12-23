@@ -148,8 +148,9 @@ sudo alsactl store      # keep it across reboots
   once if its format fits the new mode (stereo for Direct Mode, up to 96 kHz
   for the DSP), otherwise it returns `EBUSY`.
 - While it is on, the DSP-only controls (effects, EQ, speaker configuration
-  and calibration, bass redirection) are marked inactive; mixers grey them
-  out. Their values are kept.
+  and calibration, bass redirection) have no effect but keep their values,
+  and they can still be changed. (Up to 7.3.26 they were marked inactive,
+  which made `alsactl` skip them when restoring the saved state at boot.)
 - PipeWire reads the allowed rates and channels when it starts, so after
   switching, restart it if you use a profile other than stereo.
 - "What U Hear" records nothing in Direct Mode.
@@ -187,6 +188,21 @@ stream. `tools/ae7-dsp-distortion-test.sh` measures it through "What U
 Hear"; `tools/ae7-dsp-mic-crosscheck.sh` measures the card's own output with
 the microphone (headphones on the mic) against Direct Mode as the control,
 which is how the fix was verified.
+
+**Noise through the DSP with 32-bit or 44.1 kHz audio: fixed in 7.3.26.**
+From 7.2.6.13 to 7.3.25, with Direct Mode off, a stream whose format differed
+from the first one after the DSP setup came out wrong: the right channel
+full of harsh harmonics for 32-bit audio (PipeWire's default) after a 16-bit
+start, or the reverse, and garbled audio at 44.1/88.2 kHz after a 48 kHz
+start. The chip keeps the format of the priming step that the alignment fix
+needs; the driver now repeats that step whenever the format changes.
+
+**Rare single-sample errors in "What U Hear".** About once a minute one
+sample of the "What U Hear" recording is wrong, in both modes. In Direct Mode
+the headphone output does not pass through the DSP, so at least there it is
+on the DSP/capture side; whether it reaches the DAC with the DSP in the path
+needs a loopback cable to tell. `ae7-dsp-distortion-test.sh` reports these as
+"click" and does not count them as the misalignment.
 
 **Pops when the card goes idle: addressed in 7.2.6.14.** Linux powered the
 codec down (D3) about a second after each playback stream closed, stopping

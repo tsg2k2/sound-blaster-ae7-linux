@@ -9521,8 +9521,9 @@ static void ae7_dsp_align(struct hda_codec *codec)
  * before the first DSP playback after a setup, assign the converter its
  * stream once with nothing behind it and take it away again; this has to
  * happen at playback time, doing it at the end of the setup does not work.
- * The chip keeps the sample width of that assignment: a stream of another
- * width gets the garbage again, so prime again when the format changes.
+ * The chip keeps the format of that assignment: a stream of another
+ * sample width gets the garbage again, one of another rate comes out
+ * garbled, so prime again when the format changes.
  */
 static void ae7_dsp_prime(struct hda_codec *codec, unsigned int stream_tag,
 			  unsigned int format)
@@ -9663,57 +9664,6 @@ static void ae7_direct_stop(struct hda_codec *codec)
 	spec->ae7_direct_streaming = 0;
 }
 
-/* Playback controls that only act on the DSP, which Direct Mode bypasses. */
-static bool ae7_dsp_playback_ctl(const struct hda_nid_item *item)
-{
-	hda_nid_t nid = item->nid;
-
-	if (nid >= OUT_EFFECT_START_NID && nid < OUT_EFFECT_END_NID)
-		return true;
-	if (nid >= EQUALIZER_BAND_0 && nid <= EQUALIZER_BAND_9)
-		return true;
-	switch (nid) {
-	case PLAY_ENHANCEMENT:
-	case XBASS_XOVER:
-	case EQ_PRESET_ENUM:
-	case SMART_VOLUME_ENUM:
-	case SPEAKER_CHANNEL_CFG_ENUM:
-	case SPEAKER_FULL_RANGE_FRONT:
-	case SPEAKER_FULL_RANGE_REAR:
-	case BASS_REDIRECTION:
-	case BASS_REDIRECTION_XOVER:
-		return true;
-	}
-	return !nid && strstarts(item->kctl->id.name, "Speaker Calibration");
-}
-
-/*
- * Mark the DSP playback controls inactive while Direct Mode is on, so
- * mixers can show that they have no effect. Their values are kept and
- * can still be changed. Called from the Direct Mode switch's put, with
- * the card's controls_rwsem held, so snd_ctl_activate_id() can't be used.
- */
-static void ae7_set_dsp_ctls_active(struct hda_codec *codec, bool active)
-{
-	struct hda_nid_item *items = codec->mixers.list;
-	struct snd_kcontrol *kctl;
-	unsigned int k;
-	int i;
-
-	for (i = 0; i < codec->mixers.used; i++) {
-		if (!ae7_dsp_playback_ctl(&items[i]))
-			continue;
-		kctl = items[i].kctl;
-		for (k = 0; k < kctl->count; k++) {
-			if (active)
-				kctl->vd[k].access &= ~SNDRV_CTL_ELEM_ACCESS_INACTIVE;
-			else
-				kctl->vd[k].access |= SNDRV_CTL_ELEM_ACCESS_INACTIVE;
-		}
-		snd_ctl_notify(codec->card, SNDRV_CTL_EVENT_MASK_INFO, &kctl->id);
-	}
-}
-
 /*
  * Switch Direct Mode. A running playback stream is moved over at once if
  * its format works in the new mode: Direct Mode takes stereo only, the DSP
@@ -9767,7 +9717,6 @@ static int ae7_direct_set(struct hda_codec *codec, bool on)
 	ae7_out_apply(codec);
 	if (!on)
 		ae7_dac_volume_update(codec);
-	ae7_set_dsp_ctls_active(codec, !on);
 	return 1;
 }
 

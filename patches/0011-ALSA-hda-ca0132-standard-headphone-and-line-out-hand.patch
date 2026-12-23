@@ -1,4 +1,4 @@
-From 021625cd08b85578fa376eb5a3af897f68b1924e Mon Sep 17 00:00:00 2001
+From 0d1428b6f83c135e6d3cc762e775e10597212f08 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 13:30:48 -0400
 Subject: [PATCH 11/11] ALSA: hda/ca0132: standard headphone and line-out
@@ -88,7 +88,7 @@ Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
  1 file changed, 312 insertions(+), 11 deletions(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index 2d0bd41dc..846200f15 100644
+index 659b9b20a..cd85c512e 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
 @@ -1159,6 +1159,9 @@ struct ca0132_spec {
@@ -524,7 +524,7 @@ index 2d0bd41dc..846200f15 100644
  }
  
  static void ca0132_refresh_widget_caps(struct hda_codec *codec)
-@@ -9473,7 +9764,7 @@ static int ae7_direct_set(struct hda_codec *codec, bool on)
+@@ -9423,7 +9714,7 @@ static int ae7_direct_set(struct hda_codec *codec, bool on)
  	if (on && rate)
  		ae7_direct_start(codec, rate, channels);
  	/* The volume moves between the DSP and the DAC with the mode. */
@@ -532,8 +532,8 @@ index 2d0bd41dc..846200f15 100644
 +	ae7_out_apply(codec);
  	if (!on)
  		ae7_dac_volume_update(codec);
- 	ae7_set_dsp_ctls_active(codec, !on);
-@@ -10419,6 +10710,7 @@ static void ca0132_init_chip(struct hda_codec *codec)
+ 	return 1;
+@@ -10368,6 +10659,7 @@ static void ca0132_init_chip(struct hda_codec *codec)
  	mutex_init(&spec->chipio_mutex);
  	mutex_init(&spec->ca0113_mmio_mutex);
  	mutex_init(&spec->ae7_direct_mutex);
@@ -541,7 +541,7 @@ index 2d0bd41dc..846200f15 100644
  #if IS_ENABLED(CONFIG_SND_HDA_DSP_LOADER)
  	mutex_init(&spec->ae5_strip_mutex);
  	spec->ae5_strip_cur_num_leds = 10;
-@@ -10448,6 +10740,12 @@ static void ca0132_init_chip(struct hda_codec *codec)
+@@ -10397,6 +10689,12 @@ static void ca0132_init_chip(struct hda_codec *codec)
  
  	spec->cur_mic_boost = 0;
  	spec->ae7_led_on = 1;
@@ -554,7 +554,7 @@ index 2d0bd41dc..846200f15 100644
  	spec->ae7_dac_vol[0] = AE7_DAC_VOL_DEFAULT;
  	spec->ae7_dac_vol[1] = AE7_DAC_VOL_DEFAULT;
  	spec->ae7_out_0db = 0x5a; /* until the amp caps are read */
-@@ -11290,6 +11588,7 @@ static void ca0132_free(struct hda_codec *codec)
+@@ -11239,6 +11537,7 @@ static void ca0132_free(struct hda_codec *codec)
  
  	cancel_delayed_work_sync(&spec->unsol_hp_work);
  	cancel_delayed_work_sync(&spec->ae7_prime_work);
@@ -562,7 +562,7 @@ index 2d0bd41dc..846200f15 100644
  	snd_hda_power_up(codec);
  	if (spec->ae7_pm_held) {
  		snd_hda_power_down(codec);
-@@ -11729,7 +12028,7 @@ static int ca0132_codec_probe(struct hda_codec *codec,
+@@ -11678,7 +11977,7 @@ static int ca0132_codec_probe(struct hda_codec *codec,
  		snd_hda_codec_set_name(codec, "Sound BlasterX AE-5");
  		break;
  	case QUIRK_AE7:
@@ -571,7 +571,7 @@ index 2d0bd41dc..846200f15 100644
  		snd_hda_codec_set_name(codec, "Sound Blaster AE-7");
  		break;
  	default:
-@@ -11775,6 +12074,7 @@ static int ca0132_codec_probe(struct hda_codec *codec,
+@@ -11724,6 +12023,7 @@ static int ca0132_codec_probe(struct hda_codec *codec,
  
  	INIT_DELAYED_WORK(&spec->unsol_hp_work, ca0132_unsol_hp_delayed);
  	INIT_DELAYED_WORK(&spec->ae7_prime_work, ae7_prime_work);
@@ -579,7 +579,7 @@ index 2d0bd41dc..846200f15 100644
  
  	ca0132_init_chip(codec);
  
-@@ -11858,6 +12158,7 @@ static int ca0132_codec_suspend(struct hda_codec *codec)
+@@ -11807,6 +12107,7 @@ static int ca0132_codec_suspend(struct hda_codec *codec)
  
  	cancel_delayed_work_sync(&spec->unsol_hp_work);
  	cancel_delayed_work_sync(&spec->ae7_prime_work);

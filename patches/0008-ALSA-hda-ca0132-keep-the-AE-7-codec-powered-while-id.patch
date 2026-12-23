@@ -1,4 +1,4 @@
-From 98e27e7cb6597097b91404b4fd3f46313810bc59 Mon Sep 17 00:00:00 2001
+From 7870fc44f68e9eb3a314cfac00eb88024be402e3 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Mon, 28 Sep 2026 15:34:59 -0400
 Subject: [PATCH 08/11] ALSA: hda/ca0132: keep the AE-7 codec powered while
@@ -21,7 +21,7 @@ Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
  1 file changed, 15 insertions(+)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index 23b620205..3c3eaf3c0 100644
+index 2efc44252..2d0f9699d 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
 @@ -1180,6 +1180,7 @@ struct ca0132_spec {
@@ -32,7 +32,7 @@ index 23b620205..3c3eaf3c0 100644
  	struct snd_pcm_substream *ae7_substream;
  	struct delayed_work ae7_prime_work;
  	unsigned int ae7_prime_tries;
-@@ -11196,6 +11197,10 @@ static void ca0132_free(struct hda_codec *codec)
+@@ -11145,6 +11146,10 @@ static void ca0132_free(struct hda_codec *codec)
  	cancel_delayed_work_sync(&spec->unsol_hp_work);
  	cancel_delayed_work_sync(&spec->ae7_prime_work);
  	snd_hda_power_up(codec);
@@ -43,7 +43,7 @@ index 23b620205..3c3eaf3c0 100644
  	switch (ca0132_quirk(spec)) {
  	case QUIRK_SBZ:
  		sbz_exit_chip(codec);
-@@ -11702,6 +11707,16 @@ static int ca0132_codec_build_controls(struct hda_codec *codec)
+@@ -11651,6 +11656,16 @@ static int ca0132_codec_build_controls(struct hda_codec *codec)
  {
  	struct ca0132_spec *spec = codec->spec;
  

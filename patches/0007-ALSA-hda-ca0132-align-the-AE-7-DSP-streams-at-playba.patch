@@ -1,4 +1,4 @@
-From cedb7f5acb17ed69b88ea02697559d8010ade2f0 Mon Sep 17 00:00:00 2001
+From cc114cb0df9d7d75890190359e21ae78ff742033 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Mon, 28 Sep 2026 13:31:12 -0400
 Subject: [PATCH 07/11] ALSA: hda/ca0132: align the AE-7 DSP streams at
@@ -34,10 +34,10 @@ primed again, as it is after a live switch out of Direct Mode, where the
 priming assignment happens under a running host stream. 0 of 150 starts
 distorted afterwards, from fresh loads included.
 
-The chip keeps the sample width of the priming assignment: a 32-bit
-stream after a 16-bit priming, or the reverse, gets the garbage right
-channel again. So the priming is repeated whenever the stream format
-changes.
+The chip keeps the format of the priming assignment: a 32-bit stream
+after a 16-bit priming, or the reverse, gets the garbage right channel
+again, and a 44.1 kHz stream after a 48 kHz priming comes out garbled.
+So the priming is repeated whenever the stream format changes.
 
 A prepare without hw_free in between (xrun recovery, drop + prepare)
 still has the converter on its stream, so take it off before the
@@ -48,11 +48,11 @@ switch uses it.
 Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
- sound/hda/codecs/ca0132.c | 184 ++++++++++++++++++++++++++++++++++----
- 1 file changed, 168 insertions(+), 16 deletions(-)
+ sound/hda/codecs/ca0132.c | 185 ++++++++++++++++++++++++++++++++++----
+ 1 file changed, 169 insertions(+), 16 deletions(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index 182a354a6..23b620205 100644
+index 9f13725b2..2efc44252 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
 @@ -1176,6 +1176,13 @@ struct ca0132_spec {
@@ -163,7 +163,7 @@ index 182a354a6..23b620205 100644
  		if (spec->ae7_direct_streaming)
  			ae7_direct_stop(codec);
  	}
-@@ -9066,6 +9104,96 @@ static void ae7_stream_off_no_mutex(struct hda_codec *codec,
+@@ -9066,6 +9104,97 @@ static void ae7_stream_off_no_mutex(struct hda_codec *codec,
  		chipio_set_stream_control(codec, stream, 0);
  }
  
@@ -200,8 +200,9 @@ index 182a354a6..23b620205 100644
 + * before the first DSP playback after a setup, assign the converter its
 + * stream once with nothing behind it and take it away again; this has to
 + * happen at playback time, doing it at the end of the setup does not work.
-+ * The chip keeps the sample width of that assignment: a stream of another
-+ * width gets the garbage again, so prime again when the format changes.
++ * The chip keeps the format of that assignment: a stream of another
++ * sample width gets the garbage again, one of another rate comes out
++ * garbled, so prime again when the format changes.
 + */
 +static void ae7_dsp_prime(struct hda_codec *codec, unsigned int stream_tag,
 +			  unsigned int format)
@@ -260,7 +261,7 @@ index 182a354a6..23b620205 100644
  static void ae7_direct_set_routing(struct hda_codec *codec, bool direct)
  {
  	struct ca0132_spec *spec = codec->spec;
-@@ -9228,7 +9356,27 @@ static int ae7_direct_set(struct hda_codec *codec, bool on)
+@@ -9177,7 +9306,27 @@ static int ae7_direct_set(struct hda_codec *codec, bool on)
  		ae7_direct_stop(codec);
  	spec->ae7_direct = on;
  	spec->ae7_direct_rate = 0;
@@ -288,7 +289,7 @@ index 182a354a6..23b620205 100644
  	if (on && rate)
  		ae7_direct_start(codec, rate, channels);
  	/* The volume moves between the DSP and the DAC with the mode. */
-@@ -9885,6 +10033,7 @@ static void ae7_setup_defaults(struct hda_codec *codec)
+@@ -9833,6 +9982,7 @@ static void ae7_setup_defaults(struct hda_codec *codec)
  
  	/* The DSP setup above restored the DSP routing and 96 kHz clock. */
  	spec->ae7_direct_rate = 0;
@@ -296,7 +297,7 @@ index 182a354a6..23b620205 100644
  	if (spec->ae7_direct)
  		ae7_direct_set_routing(codec, true);
  	ca0113_mmio_command_set_type2(codec, 0x48, 0x07, 0x80);
-@@ -11045,6 +11194,7 @@ static void ca0132_free(struct hda_codec *codec)
+@@ -10993,6 +11143,7 @@ static void ca0132_free(struct hda_codec *codec)
  	struct ca0132_spec *spec = codec->spec;
  
  	cancel_delayed_work_sync(&spec->unsol_hp_work);
@@ -304,7 +305,7 @@ index 182a354a6..23b620205 100644
  	snd_hda_power_up(codec);
  	switch (ca0132_quirk(spec)) {
  	case QUIRK_SBZ:
-@@ -11525,6 +11675,7 @@ static int ca0132_codec_probe(struct hda_codec *codec,
+@@ -11473,6 +11624,7 @@ static int ca0132_codec_probe(struct hda_codec *codec,
  	spec->base_exit_verbs = ca0132_base_exit_verbs;
  
  	INIT_DELAYED_WORK(&spec->unsol_hp_work, ca0132_unsol_hp_delayed);
@@ -312,7 +313,7 @@ index 182a354a6..23b620205 100644
  
  	ca0132_init_chip(codec);
  
-@@ -11597,6 +11748,7 @@ static int ca0132_codec_suspend(struct hda_codec *codec)
+@@ -11545,6 +11697,7 @@ static int ca0132_codec_suspend(struct hda_codec *codec)
  		return 0;
  
  	cancel_delayed_work_sync(&spec->unsol_hp_work);
