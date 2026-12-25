@@ -5,7 +5,8 @@ subsystem `1102:0081`, CA0132 codec): a patched `snd-hda-codec-ca0132` driver
 packaged for DKMS. Since 7.2.6.18 PipeWire/PulseAudio's stock profile handles
 the card; no extra profile is needed.
 
-Builds for Linux 7.2.x and 7.3.x; tested on an AE-7 with Linux 7.2.6.
+Builds for Linux 7.2.x, 7.3.x and 7.4.x; tested on an AE-7 with Linux 7.2.6, 7.3.9 and
+7.4.0.
 
 ## What you get
 
@@ -54,14 +55,15 @@ removes it.
 
 ## Requirements
 
-- A **7.2.x or 7.3.x** kernel with its headers (`/lib/modules/$(uname -r)/build`).
-  `dkms/ca0132.c` is the ALSA development tree's driver (`for-next`) with the
-  patches applied. It also needs five private HDA headers that kernel header
-  packages don't ship; the copies in `dkms/` match 7.2 and 7.3, so the DKMS
-  package only builds for those kernels and others keep their stock driver.
-  Before allowing a newer kernel, run `tools/ae7-check-headers.sh v7.X.Y`: it
-  compares the copies with that kernel's headers and test-builds against it
-  when its headers are installed. For other kernel versions you can also apply
+- A **7.2.x, 7.3.x or 7.4.x** kernel with its headers (`/lib/modules/$(uname -r)/build`).
+  `dkms/ca0132.c` is v7.4's driver with the patches applied (v7.4 is the
+  patches' `for-next` base plus two AE-5 LED strip fixes). It also needs five private HDA headers that kernel header
+  packages don't ship; `dkms/hdr-<series>/` holds a copy per kernel series
+  (7.2 uses the 7.3 copies), so the DKMS package only builds for those
+  kernels and others keep their stock driver. To add a newer series, run
+  `tools/ae7-check-headers.sh v7.X.Y`: it compares the newest copies with
+  that kernel's headers and test-builds against it when its headers are
+  installed; then copy the headers to `dkms/hdr-7.X/`. For other kernel versions you can also apply
   `patches/` to that kernel's `sound/hda/codecs/ca0132.c`.
 - `dkms`.
 - Secure Boot: DKMS signs the module with its enrolled MOK key, as for other
@@ -213,7 +215,10 @@ ends. The driver now keeps the AE-7 powered while it is loaded.
 **Saved mixer state overrides the defaults.** The system restores the saved
 mixer state (`/var/lib/alsa/asound.state`) whenever the card appears, so
 settings saved with the stock driver (effects on, for example) come back after
-installing this one. Set the controls once and run `sudo alsactl store`.
+installing this one. Set the controls once and run `sudo alsactl store`. Booting a kernel the
+package doesn't build for (so the stock driver runs) and shutting down saves
+the state without the AE-7 controls, so they come back at their defaults;
+set them again and store.
 With effects on, "What U Hear" showed a self-sustained low tone with nothing
 playing that followed the X-Bass crossover setting (66 Hz at the default).
 
