@@ -56,9 +56,10 @@ removes it.
 ## Requirements
 
 - A **7.2.x, 7.3.x or 7.4.x** kernel with its headers (`/lib/modules/$(uname -r)/build`).
-  `dkms/ca0132.c` is v7.4's driver with the patches applied (v7.4 is the
-  patches' `for-next` base plus two AE-5 LED strip fixes). It also needs five private HDA headers that kernel header
-  packages don't ship; `dkms/hdr-<series>/` holds a copy per kernel series
+  `dkms/ca0132.c` is v7.4's driver with the same changes as `patches/`. The
+  patches themselves are based on the newer ALSA `for-next`, so two hunks
+  need their context adjusted to apply to v7.4. The driver also needs five
+  private HDA headers that kernel header packages don't ship; `dkms/hdr-<series>/` holds a copy per kernel series
   (7.2 uses the 7.3 copies), so the DKMS package only builds for those
   kernels and others keep their stock driver. To add a newer series, run
   `tools/ae7-check-headers.sh v7.X.Y`: it compares the newest copies with
@@ -247,9 +248,10 @@ sudo ./uninstall.sh
 `patches/` is a `git format-patch` series against the ALSA tree
 (`tiwai/sound.git` `for-next`, base commit in each patch) intended for the
 linux-sound list: 11 patches, each building on its own and clean under
-`checkpatch.pl --strict`, fixes first where possible, then the AE-7 features.
-The commits carry the sender's `Signed-off-by:` and the kernel's
-`Assisted-by:` tag. Not submitted yet.
+`checkpatch.pl --strict` except for the `Assisted-by:` tag, which the kernel
+dropped in October 2026; fixes first where possible, then the AE-7 features.
+The commits carry the sender's `Signed-off-by:` and an `Assisted-by:` tag.
+Not submitted yet.
 
 ## How this was made
 
@@ -257,8 +259,9 @@ The driver changes were developed with an AI coding assistant (Claude), which
 wrote most of the code, the commit messages and the test scripts, and ran the
 measurements on the author's AE-7. Every change was reviewed and tested on
 real hardware by the author, who answers for all of it. The kernel patches
-carry an `Assisted-by:` tag, as the kernel's
-[AI coding assistant guidelines](https://docs.kernel.org/process/coding-assistants.html)
+carry an `Assisted-by:` tag, and the series' cover letter describes the tool
+use, as the kernel's
+[guidelines for tool-generated content](https://docs.kernel.org/process/generated-content.html)
 ask.
 
 ## Testing on other cards

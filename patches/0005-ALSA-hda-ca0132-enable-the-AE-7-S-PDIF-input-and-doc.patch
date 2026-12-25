@@ -1,4 +1,4 @@
-From c972b318654fa883a3f883bd40451052f200212b Mon Sep 17 00:00:00 2001
+From 19f36697234b56f71aa89925bf1b4cb17ef2bb04 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:45:15 -0400
 Subject: [PATCH 05/11] ALSA: hda/ca0132: enable the AE-7 S/PDIF input and
@@ -37,10 +37,10 @@ Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
  1 file changed, 15 insertions(+), 7 deletions(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index 70b5d2d0f..8f52ff57b 100644
+index a0a168d69b7f..0d4d2148536a 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
-@@ -3711,6 +3711,11 @@ static void ca0113_mmio_gpio_set(struct hda_codec *codec, unsigned int gpio_pin,
+@@ -3713,6 +3713,11 @@ static void ca0113_mmio_gpio_set(struct hda_codec *codec, unsigned int gpio_pin,
   * the card to get locked up until the memory was read. These commands
   * seem to work with three distinct values that I've taken to calling group,
   * target-id, and value.
@@ -52,7 +52,7 @@ index 70b5d2d0f..8f52ff57b 100644
   */
  static void ca0113_mmio_command_wait(struct hda_codec *codec)
  {
-@@ -8578,18 +8583,19 @@ static void ae7_post_dsp_asi_setup_ports(struct hda_codec *codec)
+@@ -8583,18 +8588,19 @@ static void ae7_post_dsp_asi_setup_ports(struct hda_codec *codec)
  	 * In the 8051's memory, this param is referred to as 'n2sid', which I
  	 * believe is 'node to streamID'. It seems to be a way to assign a
  	 * stream to a given HDA node.
@@ -79,7 +79,7 @@ index 70b5d2d0f..8f52ff57b 100644
  	 */
  
  	ca0113_mmio_gpio_set(codec, 0, 1);
-@@ -10641,6 +10647,8 @@ static void ca0132_config(struct hda_codec *codec)
+@@ -10764,6 +10770,8 @@ static void ca0132_config(struct hda_codec *codec)
  		/* SPDIF I/O */
  		spec->dig_out = 0x05;
  		spec->multiout.dig_out_nid = spec->dig_out;

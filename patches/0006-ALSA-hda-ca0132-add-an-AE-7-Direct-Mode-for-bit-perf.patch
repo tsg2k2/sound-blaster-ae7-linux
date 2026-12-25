@@ -1,4 +1,4 @@
-From 2cc46cfe2743d57a3c23b0da531aa3bc5bb718cb Mon Sep 17 00:00:00 2001
+From 451f8cb85ba94d695e039b75dcef58eb4a55bcb8 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 15:06:42 -0400
 Subject: [PATCH 06/11] ALSA: hda/ca0132: add an AE-7 Direct Mode for
@@ -87,7 +87,7 @@ Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
  1 file changed, 550 insertions(+), 4 deletions(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index 8f52ff57b..9f13725b2 100644
+index 0d4d2148536a..58a92886c85f 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
 @@ -22,6 +22,7 @@
@@ -106,7 +106,7 @@ index 8f52ff57b..9f13725b2 100644
  #define EFFECTS_COUNT  (EFFECT_END_NID - EFFECT_START_NID)
  };
  
-@@ -1167,6 +1169,17 @@ struct ca0132_spec {
+@@ -1168,6 +1170,17 @@ struct ca0132_spec {
  	/* AE-7 Control Values */
  	unsigned char ae7_led_on;
  	unsigned char ae7_dac_vol[2];
@@ -124,7 +124,7 @@ index 8f52ff57b..9f13725b2 100644
  	/* Speaker calibration, see CALIB_CHANNELS */
  	int calib_level[CALIB_CHANNELS];
  	unsigned int calib_delay_us[CALIB_CHANNELS];
-@@ -3950,6 +3963,87 @@ static void r3di_gpio_dsp_status_set(struct hda_codec *codec,
+@@ -3952,6 +3965,87 @@ static void r3di_gpio_dsp_status_set(struct hda_codec *codec,
  /*
   * PCM callbacks
   */
@@ -212,7 +212,7 @@ index 8f52ff57b..9f13725b2 100644
  static int ca0132_playback_pcm_prepare(struct hda_pcm_stream *hinfo,
  			struct hda_codec *codec,
  			unsigned int stream_tag,
-@@ -3958,8 +4052,26 @@ static int ca0132_playback_pcm_prepare(struct hda_pcm_stream *hinfo,
+@@ -3960,8 +4054,26 @@ static int ca0132_playback_pcm_prepare(struct hda_pcm_stream *hinfo,
  {
  	struct ca0132_spec *spec = codec->spec;
  
@@ -239,7 +239,7 @@ index 8f52ff57b..9f13725b2 100644
  	return 0;
  }
  
-@@ -3974,11 +4086,19 @@ static int ca0132_playback_pcm_cleanup(struct hda_pcm_stream *hinfo,
+@@ -3976,11 +4088,19 @@ static int ca0132_playback_pcm_cleanup(struct hda_pcm_stream *hinfo,
  
  	/*If Playback effects are on, allow stream some time to flush
  	 *effects tail*/
@@ -260,7 +260,7 @@ index 8f52ff57b..9f13725b2 100644
  	return 0;
  }
  
-@@ -3990,7 +4110,7 @@ static unsigned int ca0132_playback_pcm_delay(struct hda_pcm_stream *info,
+@@ -3992,7 +4112,7 @@ static unsigned int ca0132_playback_pcm_delay(struct hda_pcm_stream *info,
  	unsigned int latency = DSP_PLAYBACK_INIT_LATENCY;
  	struct snd_pcm_runtime *runtime = substream->runtime;
  
@@ -269,7 +269,7 @@ index 8f52ff57b..9f13725b2 100644
  		return 0;
  
  	/* Add latency if playback enhancement and either effect is enabled. */
-@@ -5735,11 +5855,38 @@ static void ae7_led_set(struct hda_codec *codec, long val)
+@@ -5740,11 +5860,38 @@ static void ae7_led_set(struct hda_codec *codec, long val)
  static void ae7_dac_volume_set(struct hda_codec *codec, int ch,
  			       unsigned int val)
  {
@@ -308,7 +308,7 @@ index 8f52ff57b..9f13725b2 100644
  /*
   * Manual output selection (HP/Speaker Playback Switch or alt Output Select)
   * is meaningful only when HP/Speaker auto-detect is disabled, since the
-@@ -6585,6 +6732,8 @@ static int ca0132_switch_put(struct snd_kcontrol *kcontrol,
+@@ -6590,6 +6737,8 @@ static int ca0132_switch_put(struct snd_kcontrol *kcontrol,
  			spec->vnode_rswitch[nid - VNODE_START_NID] = *valp;
  			valp++;
  		}
@@ -317,7 +317,7 @@ index 8f52ff57b..9f13725b2 100644
  		return ca0132_vnode_switch_set(kcontrol, ucontrol);
  	}
  
-@@ -6677,6 +6826,12 @@ static void ca0132_alt_dsp_volume_put(struct hda_codec *codec, hda_nid_t nid)
+@@ -6682,6 +6831,12 @@ static void ca0132_alt_dsp_volume_put(struct hda_codec *codec, hda_nid_t nid)
  	else
  		dsp_dir = DSP_VOL_IN;
  
@@ -330,7 +330,7 @@ index 8f52ff57b..9f13725b2 100644
  	lookup_val = spec->vnode_lvol[nid - VNODE_START_NID];
  
  	dspio_set_uint_param(codec,
-@@ -7207,6 +7362,45 @@ static int ae7_dac_volume_put(struct snd_kcontrol *kcontrol,
+@@ -7212,6 +7367,45 @@ static int ae7_dac_volume_put(struct snd_kcontrol *kcontrol,
  	return changed;
  }
  
@@ -376,7 +376,7 @@ index 8f52ff57b..9f13725b2 100644
  static int ae7_add_dac_volume(struct hda_codec *codec)
  {
  	struct snd_kcontrol_new knew = {
-@@ -7671,6 +7865,9 @@ static int ca0132_build_controls(struct hda_codec *codec)
+@@ -7676,6 +7870,9 @@ static int ca0132_build_controls(struct hda_codec *codec)
  			err = ae7_add_dac_volume(codec);
  			if (err < 0)
  				return err;
@@ -386,7 +386,7 @@ index 8f52ff57b..9f13725b2 100644
  		}
  		break;
  	case QUIRK_ZXR:
-@@ -7742,6 +7939,7 @@ static const struct hda_pcm_stream ca0132_pcm_analog_playback = {
+@@ -7747,6 +7944,7 @@ static const struct hda_pcm_stream ca0132_pcm_analog_playback = {
  	.channels_min = 2,
  	.channels_max = 6,
  	.ops = {
@@ -394,7 +394,7 @@ index 8f52ff57b..9f13725b2 100644
  		.prepare = ca0132_playback_pcm_prepare,
  		.cleanup = ca0132_playback_pcm_cleanup,
  		.get_delay = ca0132_playback_pcm_delay,
-@@ -7781,6 +7979,7 @@ static int ca0132_build_pcms(struct hda_codec *codec)
+@@ -7786,6 +7984,7 @@ static int ca0132_build_pcms(struct hda_codec *codec)
  {
  	struct ca0132_spec *spec = codec->spec;
  	struct hda_pcm *info;
@@ -402,7 +402,7 @@ index 8f52ff57b..9f13725b2 100644
  
  	info = snd_hda_codec_pcm_new(codec, "CA0132 Analog");
  	if (!info)
-@@ -7794,6 +7993,17 @@ static int ca0132_build_pcms(struct hda_codec *codec)
+@@ -7799,6 +7998,17 @@ static int ca0132_build_pcms(struct hda_codec *codec)
  	info->stream[SNDRV_PCM_STREAM_PLAYBACK].nid = spec->dacs[0];
  	info->stream[SNDRV_PCM_STREAM_PLAYBACK].channels_max =
  		spec->multiout.max_channels;
@@ -420,7 +420,7 @@ index 8f52ff57b..9f13725b2 100644
  	info->stream[SNDRV_PCM_STREAM_CAPTURE] = ca0132_pcm_analog_capture;
  	info->stream[SNDRV_PCM_STREAM_CAPTURE].substreams = 1;
  	info->stream[SNDRV_PCM_STREAM_CAPTURE].nid = spec->adcs[0];
-@@ -8020,6 +8230,24 @@ static void ca0132_init_analog_mic2(struct hda_codec *codec)
+@@ -8025,6 +8235,24 @@ static void ca0132_init_analog_mic2(struct hda_codec *codec)
  	chipio_8051_write_exram_no_mutex(codec, 0x192d, 0x00);
  }
  
@@ -445,7 +445,7 @@ index 8f52ff57b..9f13725b2 100644
  static void ca0132_refresh_widget_caps(struct hda_codec *codec)
  {
  	struct ca0132_spec *spec = codec->spec;
-@@ -8030,6 +8258,8 @@ static void ca0132_refresh_widget_caps(struct hda_codec *codec)
+@@ -8035,6 +8263,8 @@ static void ca0132_refresh_widget_caps(struct hda_codec *codec)
  
  	for (i = 0; i < spec->multiout.num_dacs; i++)
  		refresh_amp_caps(codec, spec->dacs[i], HDA_OUTPUT);
@@ -454,7 +454,7 @@ index 8f52ff57b..9f13725b2 100644
  
  	for (i = 0; i < spec->num_outputs; i++)
  		refresh_amp_caps(codec, spec->out_pins[i], HDA_OUTPUT);
-@@ -8651,6 +8881,312 @@ static void ae7_post_dsp_asi_setup(struct hda_codec *codec)
+@@ -8656,6 +8886,312 @@ static void ae7_post_dsp_asi_setup(struct hda_codec *codec)
  	ae7_post_dsp_asi_setup_ports(codec);
  }
  
@@ -767,7 +767,7 @@ index 8f52ff57b..9f13725b2 100644
  /*
   * Send the effect settings to the DSP after it has been (re)loaded: the
   * current on/off states and, with the alternative controls, the current
-@@ -9237,6 +9773,10 @@ static void ae7_setup_defaults(struct hda_codec *codec)
+@@ -9360,6 +9896,10 @@ static void ae7_setup_defaults(struct hda_codec *codec)
  	if (spec->dsp_state != DSP_DOWNLOADED)
  		return;
  
@@ -778,7 +778,7 @@ index 8f52ff57b..9f13725b2 100644
  	ca0132_alt_init_analog_mics(codec);
  	ca0132_alt_start_dsp_audio_streams(codec);
  	ae7_post_dsp_setup_ports(codec);
-@@ -9289,8 +9829,12 @@ static void ae7_setup_defaults(struct hda_codec *codec)
+@@ -9412,8 +9952,12 @@ static void ae7_setup_defaults(struct hda_codec *codec)
  	ca0113_mmio_gpio_set(codec, 1, spec->ae7_led_on);
  
  	/* DAC volume, see ae7_dac_volume_set(). */
@@ -793,7 +793,7 @@ index 8f52ff57b..9f13725b2 100644
  	ca0113_mmio_command_set_type2(codec, 0x48, 0x07, 0x80);
  
  	/* out, in effects + voicefx */
-@@ -9578,6 +10122,7 @@ static void ca0132_init_chip(struct hda_codec *codec)
+@@ -9701,6 +10245,7 @@ static void ca0132_init_chip(struct hda_codec *codec)
  
  	mutex_init(&spec->chipio_mutex);
  	mutex_init(&spec->ca0113_mmio_mutex);
@@ -801,7 +801,7 @@ index 8f52ff57b..9f13725b2 100644
  #if IS_ENABLED(CONFIG_SND_HDA_DSP_LOADER)
  	mutex_init(&spec->ae5_strip_mutex);
  	spec->ae5_strip_cur_num_leds = 10;
-@@ -9609,6 +10154,7 @@ static void ca0132_init_chip(struct hda_codec *codec)
+@@ -9732,6 +10277,7 @@ static void ca0132_init_chip(struct hda_codec *codec)
  	spec->ae7_led_on = 1;
  	spec->ae7_dac_vol[0] = AE7_DAC_VOL_DEFAULT;
  	spec->ae7_dac_vol[1] = AE7_DAC_VOL_DEFAULT;

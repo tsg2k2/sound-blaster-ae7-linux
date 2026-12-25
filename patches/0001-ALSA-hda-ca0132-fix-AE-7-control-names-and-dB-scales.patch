@@ -1,4 +1,4 @@
-From f977b7cfd6da74dbbf6dff9c12dc064624931629 Mon Sep 17 00:00:00 2001
+From c87ff7e096714a58e37950313938b71acf11aeae Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:44:51 -0400
 Subject: [PATCH 01/11] ALSA: hda/ca0132: fix AE-7 control names and dB scales
@@ -34,10 +34,10 @@ Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
  1 file changed, 12 insertions(+)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index 896091c11..162c259fd 100644
+index 252e2c14dff4..9b6a24fb4617 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
-@@ -4391,6 +4391,8 @@ static int add_tuning_control(struct hda_codec *codec,
+@@ -4393,6 +4393,8 @@ static int add_tuning_control(struct hda_codec *codec,
  		knew.info = mic_svm_ctl_info;
  		knew.get = tuning_ctl_get;
  		knew.put = mic_svm_ctl_put;
@@ -46,7 +46,7 @@ index 896091c11..162c259fd 100644
  		break;
  	case EQUALIZER:
  		knew.info = equalizer_ctl_info;
-@@ -6645,6 +6647,8 @@ static int ca0132_alt_add_effect_slider(struct hda_codec *codec, hda_nid_t nid,
+@@ -6650,6 +6652,8 @@ static int ca0132_alt_add_effect_slider(struct hda_codec *codec, hda_nid_t nid,
  
  	snprintf(namestr, sizeof(namestr), "FX: %s %s Volume", pfx, dirstr[dir]);
  
@@ -55,7 +55,7 @@ index 896091c11..162c259fd 100644
  	knew.tlv.c = NULL;
  
  	switch (nid) {
-@@ -6802,6 +6806,8 @@ static int ca0132_alt_add_bass_redirection_crossover(struct hda_codec *codec)
+@@ -6807,6 +6811,8 @@ static int ca0132_alt_add_bass_redirection_crossover(struct hda_codec *codec)
  		HDA_CODEC_VOLUME_MONO(namestr, BASS_REDIRECTION_XOVER, 1, 0,
  				HDA_OUTPUT);
  
@@ -64,7 +64,7 @@ index 896091c11..162c259fd 100644
  	knew.tlv.c = NULL;
  	knew.info = ca0132_alt_xbass_xover_slider_info;
  	knew.get = ca0132_alt_xbass_xover_slider_ctl_get;
-@@ -6872,9 +6878,12 @@ static inline int ae5_add_strip_controls(struct hda_codec *codec)
+@@ -6877,9 +6883,12 @@ static inline int ae5_add_strip_controls(struct hda_codec *codec)
   */
  static int ae5_add_headphone_gain_enum(struct hda_codec *codec)
  {
@@ -77,7 +77,7 @@ index 896091c11..162c259fd 100644
  	knew.info = ae5_headphone_gain_info;
  	knew.get = ae5_headphone_gain_get;
  	knew.put = ae5_headphone_gain_put;
-@@ -6889,9 +6898,12 @@ static int ae5_add_headphone_gain_enum(struct hda_codec *codec)
+@@ -6894,9 +6903,12 @@ static int ae5_add_headphone_gain_enum(struct hda_codec *codec)
   */
  static int ae5_add_sound_filter_enum(struct hda_codec *codec)
  {

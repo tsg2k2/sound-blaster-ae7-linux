@@ -1,4 +1,4 @@
-From 6e7ce21cc3f1092d989812e658d3371640710e83 Mon Sep 17 00:00:00 2001
+From e04e235b728947f8d45f9d9a7d9e260c0889fe42 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Mon, 28 Sep 2026 19:48:22 -0400
 Subject: [PATCH 09/11] ALSA: hda/ca0132: let the AE-7 use the desktop DSP
@@ -18,10 +18,10 @@ Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
  1 file changed, 3 insertions(+), 1 deletion(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index 2d0f9699d..7a96b7e6f 100644
+index aed1e6f03668..9be526878395 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
-@@ -10074,11 +10074,13 @@ static bool ca0132_download_dsp_images(struct hda_codec *codec)
+@@ -10197,11 +10197,13 @@ static bool ca0132_download_dsp_images(struct hda_codec *codec)
  	case QUIRK_SBZ:
  	case QUIRK_R3D:
  	case QUIRK_AE5:

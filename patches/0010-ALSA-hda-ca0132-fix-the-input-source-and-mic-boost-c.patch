@@ -1,4 +1,4 @@
-From 7ade287a81a96609f27413fe85a0af4908129c17 Mon Sep 17 00:00:00 2001
+From 97878a07908567e0827e8ff331d0ff4393a8521d Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:45:01 -0400
 Subject: [PATCH 10/11] ALSA: hda/ca0132: fix the input source and mic boost
@@ -65,7 +65,7 @@ Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
  1 file changed, 111 insertions(+), 19 deletions(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index 7a96b7e6f..659b9b20a 100644
+index 9be526878395..279484997a51 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
 @@ -99,6 +99,12 @@ enum {
@@ -81,7 +81,7 @@ index 7a96b7e6f..659b9b20a 100644
  #define IN_SRC_NUM_OF_INPUTS 3
  enum {
  	REAR_MIC,
-@@ -5433,6 +5439,18 @@ static int ca0132_select_mic(struct hda_codec *codec)
+@@ -5438,6 +5444,18 @@ static int ca0132_select_mic(struct hda_codec *codec)
   * The front mic has no jack-detection, so the only way to switch to it
   * is to do it manually in alsamixer.
   */
@@ -100,7 +100,7 @@ index 7a96b7e6f..659b9b20a 100644
  static int ca0132_alt_select_in(struct hda_codec *codec)
  {
  	struct ca0132_spec *spec = codec->spec;
-@@ -5467,7 +5485,7 @@ static int ca0132_alt_select_in(struct hda_codec *codec)
+@@ -5472,7 +5490,7 @@ static int ca0132_alt_select_in(struct hda_codec *codec)
  			tmp = FLOAT_THREE;
  			break;
  		case QUIRK_AE7:
@@ -109,7 +109,7 @@ index 7a96b7e6f..659b9b20a 100644
  			tmp = FLOAT_THREE;
  			chipio_set_conn_rate(codec, MEM_CONNID_MICIN2,
  					SR_96_000);
-@@ -5508,7 +5526,7 @@ static int ca0132_alt_select_in(struct hda_codec *codec)
+@@ -5513,7 +5531,7 @@ static int ca0132_alt_select_in(struct hda_codec *codec)
  		ca0132_alt_mic_boost_set(codec, spec->mic_boost_enum_val);
  		break;
  	case REAR_LINE_IN:
@@ -118,7 +118,7 @@ index 7a96b7e6f..659b9b20a 100644
  		switch (ca0132_quirk(spec)) {
  		case QUIRK_SBZ:
  		case QUIRK_R3D:
-@@ -5521,12 +5539,13 @@ static int ca0132_alt_select_in(struct hda_codec *codec)
+@@ -5526,12 +5544,13 @@ static int ca0132_alt_select_in(struct hda_codec *codec)
  			ca0113_mmio_command_set(codec, 0x30, 0x28, 0x00);
  			break;
  		case QUIRK_AE7:
@@ -138,7 +138,7 @@ index 7a96b7e6f..659b9b20a 100644
  			break;
  		default:
  			break;
-@@ -5537,10 +5556,7 @@ static int ca0132_alt_select_in(struct hda_codec *codec)
+@@ -5542,10 +5561,7 @@ static int ca0132_alt_select_in(struct hda_codec *codec)
  		if (ca0132_quirk(spec) == QUIRK_R3DI)
  			chipio_set_conn_rate(codec, 0x0F, SR_96_000);
  
@@ -150,7 +150,7 @@ index 7a96b7e6f..659b9b20a 100644
  		dspio_set_uint_param(codec, 0x80, 0x00, tmp);
  
  		switch (ca0132_quirk(spec)) {
-@@ -5847,8 +5863,8 @@ static int ca0132_alt_mic_boost_set(struct hda_codec *codec, long val)
+@@ -5852,8 +5868,8 @@ static int ca0132_alt_mic_boost_set(struct hda_codec *codec, long val)
  	struct ca0132_spec *spec = codec->spec;
  	int ret = 0;
  
@@ -161,7 +161,7 @@ index 7a96b7e6f..659b9b20a 100644
  	return ret;
  }
  
-@@ -6234,6 +6250,54 @@ static int ca0132_alt_mic_boost_put(struct snd_kcontrol *kcontrol,
+@@ -6239,6 +6255,54 @@ static int ca0132_alt_mic_boost_put(struct snd_kcontrol *kcontrol,
  	return 1;
  }
  
@@ -216,7 +216,7 @@ index 7a96b7e6f..659b9b20a 100644
  /*
   * Sound BlasterX AE-5 Headphone Gain Controls.
   */
-@@ -6349,13 +6413,24 @@ static int ae5_sound_filter_put(struct snd_kcontrol *kcontrol,
+@@ -6354,13 +6418,24 @@ static int ae5_sound_filter_put(struct snd_kcontrol *kcontrol,
  static int ca0132_alt_input_source_info(struct snd_kcontrol *kcontrol,
  				 struct snd_ctl_elem_info *uinfo)
  {
@@ -245,7 +245,7 @@ index 7a96b7e6f..659b9b20a 100644
  	return 0;
  }
  
-@@ -7293,6 +7368,20 @@ static int ca0132_alt_add_mic_boost_enum(struct hda_codec *codec)
+@@ -7298,6 +7373,20 @@ static int ca0132_alt_add_mic_boost_enum(struct hda_codec *codec)
  
  }
  
@@ -266,7 +266,7 @@ index 7a96b7e6f..659b9b20a 100644
  #if IS_ENABLED(CONFIG_SND_HDA_DSP_LOADER)
  static int ae5_add_strip_controls(struct hda_codec *codec);
  #else
-@@ -7870,7 +7959,10 @@ static int ca0132_build_controls(struct hda_codec *codec)
+@@ -7875,7 +7964,10 @@ static int ca0132_build_controls(struct hda_codec *codec)
  		err = ca0132_alt_add_bass_redirection_switch(codec);
  		if (err < 0)
  			return err;

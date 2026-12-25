@@ -1,4 +1,4 @@
-From 74c7b5714137b94ed5172acba1523330cdf55559 Mon Sep 17 00:00:00 2001
+From 68bf970e012d43360cc962a754f4cc9b29e4af52 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:44:40 -0400
 Subject: [PATCH 04/11] ALSA: hda/ca0132: add AE-7 LED switch and DAC volume
@@ -40,7 +40,7 @@ Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
  1 file changed, 161 insertions(+), 8 deletions(-)
 
 diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
-index e691af4bb..70b5d2d0f 100644
+index d9d2413983c0..a0a168d69b7f 100644
 --- a/sound/hda/codecs/ca0132.c
 +++ b/sound/hda/codecs/ca0132.c
 @@ -153,6 +153,8 @@ enum {
@@ -52,7 +52,7 @@ index e691af4bb..70b5d2d0f 100644
  #define EFFECTS_COUNT  (EFFECT_END_NID - EFFECT_START_NID)
  };
  
-@@ -1117,6 +1119,7 @@ struct ca0132_spec {
+@@ -1118,6 +1120,7 @@ struct ca0132_spec {
  
  	/* chip access */
  	struct mutex chipio_mutex; /* chip access mutex */
@@ -60,7 +60,7 @@ index e691af4bb..70b5d2d0f 100644
  	u32 curr_chip_addx;
  
  	/* DSP download related */
-@@ -1161,6 +1164,9 @@ struct ca0132_spec {
+@@ -1162,6 +1165,9 @@ struct ca0132_spec {
  	unsigned char ae5_filter_val;
  	/* ZxR Control Values */
  	unsigned char zxr_gain_set;
@@ -70,7 +70,7 @@ index e691af4bb..70b5d2d0f 100644
  	/* Speaker calibration, see CALIB_CHANNELS */
  	int calib_level[CALIB_CHANNELS];
  	unsigned int calib_delay_us[CALIB_CHANNELS];
-@@ -3706,12 +3712,26 @@ static void ca0113_mmio_gpio_set(struct hda_codec *codec, unsigned int gpio_pin,
+@@ -3708,12 +3714,26 @@ static void ca0113_mmio_gpio_set(struct hda_codec *codec, unsigned int gpio_pin,
   * seem to work with three distinct values that I've taken to calling group,
   * target-id, and value.
   */
@@ -97,7 +97,7 @@ index e691af4bb..70b5d2d0f 100644
  	writel(0x0000007e, spec->mem_base + 0x210);
  	readl(spec->mem_base + 0x210);
  	writel(0x0000005a, spec->mem_base + 0x210);
-@@ -3729,8 +3749,12 @@ static void ca0113_mmio_command_set(struct hda_codec *codec, unsigned int group,
+@@ -3731,8 +3751,12 @@ static void ca0113_mmio_command_set(struct hda_codec *codec, unsigned int group,
  	writel(write_val, spec->mem_base + 0x204);
  	/*
  	 * Need delay here or else it goes too fast and works inconsistently.
@@ -111,7 +111,7 @@ index e691af4bb..70b5d2d0f 100644
  
  	readl(spec->mem_base + 0x860);
  	readl(spec->mem_base + 0x854);
-@@ -3751,6 +3775,7 @@ static void ca0113_mmio_command_set_type2(struct hda_codec *codec,
+@@ -3753,6 +3777,7 @@ static void ca0113_mmio_command_set_type2(struct hda_codec *codec,
  	struct ca0132_spec *spec = codec->spec;
  	unsigned int write_val;
  
@@ -119,7 +119,7 @@ index e691af4bb..70b5d2d0f 100644
  	writel(0x0000007e, spec->mem_base + 0x210);
  	readl(spec->mem_base + 0x210);
  	writel(0x0000005a, spec->mem_base + 0x210);
-@@ -5684,6 +5709,32 @@ static int zxr_headphone_gain_set(struct hda_codec *codec, long val)
+@@ -5689,6 +5714,32 @@ static int zxr_headphone_gain_set(struct hda_codec *codec, long val)
  	return 0;
  }
  
@@ -152,7 +152,7 @@ index e691af4bb..70b5d2d0f 100644
  /*
   * Manual output selection (HP/Speaker Playback Switch or alt Output Select)
   * is meaningful only when HP/Speaker auto-detect is disabled, since the
-@@ -6488,6 +6539,11 @@ static int ca0132_switch_get(struct snd_kcontrol *kcontrol,
+@@ -6493,6 +6544,11 @@ static int ca0132_switch_get(struct snd_kcontrol *kcontrol,
  		return 0;
  	}
  
@@ -164,7 +164,7 @@ index e691af4bb..70b5d2d0f 100644
  	if (nid == SPEAKER_FULL_RANGE_FRONT || nid == SPEAKER_FULL_RANGE_REAR) {
  		*valp = spec->speaker_range_val[nid - SPEAKER_FULL_RANGE_FRONT];
  		return 0;
-@@ -6561,6 +6617,15 @@ static int ca0132_switch_put(struct snd_kcontrol *kcontrol,
+@@ -6566,6 +6622,15 @@ static int ca0132_switch_put(struct snd_kcontrol *kcontrol,
  		return 1;
  	}
  
@@ -180,7 +180,7 @@ index e691af4bb..70b5d2d0f 100644
  	if (nid == ZXR_HEADPHONE_GAIN) {
  		spec->zxr_gain_set = *valp;
  		if (spec->cur_out_type == HEADPHONE_OUT)
-@@ -7088,6 +7153,82 @@ static int zxr_add_headphone_gain_switch(struct hda_codec *codec)
+@@ -7093,6 +7158,82 @@ static int zxr_add_headphone_gain_switch(struct hda_codec *codec)
  				snd_ctl_new1(&knew, codec));
  }
  
@@ -263,7 +263,7 @@ index e691af4bb..70b5d2d0f 100644
  /*
   * Speaker calibration controls: one value per channel (FL, FR, C, LFE, RL,
   * RR). They take effect while the output is set to speakers.
-@@ -7518,6 +7659,14 @@ static int ca0132_build_controls(struct hda_codec *codec)
+@@ -7523,6 +7664,14 @@ static int ca0132_build_controls(struct hda_codec *codec)
  		err = ae5_add_sound_filter_enum(codec);
  		if (err < 0)
  			return err;
@@ -278,7 +278,7 @@ index e691af4bb..70b5d2d0f 100644
  		break;
  	case QUIRK_ZXR:
  		err = zxr_add_headphone_gain_switch(codec);
-@@ -8444,7 +8593,7 @@ static void ae7_post_dsp_asi_setup_ports(struct hda_codec *codec)
+@@ -8449,7 +8598,7 @@ static void ae7_post_dsp_asi_setup_ports(struct hda_codec *codec)
  	 */
  
  	ca0113_mmio_gpio_set(codec, 0, 1);
@@ -287,7 +287,7 @@ index e691af4bb..70b5d2d0f 100644
  
  	ca0113_mmio_command_set_type2(codec, 0x48, 0x07, 0x83);
  	chipio_write_no_mutex(codec, 0x18b03c, 0x00000000);
-@@ -9127,15 +9276,15 @@ static void ae7_setup_defaults(struct hda_codec *codec)
+@@ -9250,15 +9399,15 @@ static void ae7_setup_defaults(struct hda_codec *codec)
  	ae7_post_dsp_asi_setup(codec);
  
  	/*
@@ -309,7 +309,7 @@ index e691af4bb..70b5d2d0f 100644
  	ca0113_mmio_command_set_type2(codec, 0x48, 0x07, 0x80);
  
  	/* out, in effects + voicefx */
-@@ -9422,6 +9571,7 @@ static void ca0132_init_chip(struct hda_codec *codec)
+@@ -9545,6 +9694,7 @@ static void ca0132_init_chip(struct hda_codec *codec)
  	unsigned int on;
  
  	mutex_init(&spec->chipio_mutex);
@@ -317,7 +317,7 @@ index e691af4bb..70b5d2d0f 100644
  #if IS_ENABLED(CONFIG_SND_HDA_DSP_LOADER)
  	mutex_init(&spec->ae5_strip_mutex);
  	spec->ae5_strip_cur_num_leds = 10;
-@@ -9450,6 +9600,9 @@ static void ca0132_init_chip(struct hda_codec *codec)
+@@ -9573,6 +9723,9 @@ static void ca0132_init_chip(struct hda_codec *codec)
  		spec->cur_mic_type = REAR_MIC;
  
  	spec->cur_mic_boost = 0;
