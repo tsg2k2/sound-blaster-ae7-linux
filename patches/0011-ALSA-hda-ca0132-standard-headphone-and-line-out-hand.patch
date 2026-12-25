@@ -1,4 +1,4 @@
-From e855570287d4b84fe6030ae80d74e826f1d83c3b Mon Sep 17 00:00:00 2001
+From 19e7643744b5bd64270bfb03de93a87c496dcafd Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 13:30:48 -0400
 Subject: [PATCH 11/11] ALSA: hda/ca0132: standard headphone and line-out
@@ -81,7 +81,6 @@ Mark the front and center/LFE outs as having no presence detection, like
 the surround out, so the line out port is always offered and headphones
 take over only while they are plugged in.
 
-Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
  sound/hda/codecs/ca0132.c | 323 ++++++++++++++++++++++++++++++++++++--

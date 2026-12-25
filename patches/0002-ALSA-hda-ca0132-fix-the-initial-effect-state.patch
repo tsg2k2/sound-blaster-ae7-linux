@@ -1,4 +1,4 @@
-From 1ca104ec2860294129c7e0b280dffe68b3d0b3d0 Mon Sep 17 00:00:00 2001
+From d034b68c00636eb84ea83df85cd332c6982d8cf5 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 14:42:28 -0400
 Subject: [PATCH 02/11] ALSA: hda/ca0132: fix the initial effect state
@@ -43,7 +43,6 @@ Start with every effect off on those codecs, so the output is
 unprocessed until an effect is enabled; the other codecs keep their
 current defaults. Saved mixer settings still override this.
 
-Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
  sound/hda/codecs/ca0132.c | 213 ++++++++++++++++++++------------------

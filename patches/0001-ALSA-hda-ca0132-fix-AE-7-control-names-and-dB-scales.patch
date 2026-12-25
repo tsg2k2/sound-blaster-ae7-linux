@@ -1,4 +1,4 @@
-From c87ff7e096714a58e37950313938b71acf11aeae Mon Sep 17 00:00:00 2001
+From defa719c7243b69b6769b45edcf3f7f39eec04ad Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:44:51 -0400
 Subject: [PATCH 01/11] ALSA: hda/ca0132: fix AE-7 control names and dB scales
@@ -27,7 +27,6 @@ such device or address").
 
 Only advertise read/write access for them.
 
-Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
  sound/hda/codecs/ca0132.c | 12 ++++++++++++

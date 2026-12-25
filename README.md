@@ -248,19 +248,16 @@ sudo ./uninstall.sh
 `patches/` is a `git format-patch` series against the ALSA tree
 (`tiwai/sound.git` `for-next`, base commit in each patch) intended for the
 linux-sound list: 11 patches, each building on its own and clean under
-`checkpatch.pl --strict` except for the `Assisted-by:` tag, which the kernel
-dropped in October 2026; fixes first where possible, then the AE-7 features.
-The commits carry the sender's `Signed-off-by:` and an `Assisted-by:` tag.
-Not submitted yet.
+`checkpatch.pl --strict`, fixes first where possible, then the AE-7 features.
+The commits carry the sender's `Signed-off-by:`. Not submitted yet.
 
 ## How this was made
 
 The driver changes were developed with an AI coding assistant (Claude), which
 wrote most of the code, the commit messages and the test scripts, and ran the
 measurements on the author's AE-7. Every change was reviewed and tested on
-real hardware by the author, who answers for all of it. The kernel patches
-carry an `Assisted-by:` tag, and the series' cover letter describes the tool
-use, as the kernel's
+real hardware by the author, who answers for all of it. The cover letter of
+the kernel series describes the tool use, as the kernel's
 [guidelines for tool-generated content](https://docs.kernel.org/process/generated-content.html)
 ask.
 

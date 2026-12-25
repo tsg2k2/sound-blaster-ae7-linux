@@ -1,4 +1,4 @@
-From 451f8cb85ba94d695e039b75dcef58eb4a55bcb8 Mon Sep 17 00:00:00 2001
+From 4ec20766b5d589c3a63e4123f44e93eeea33e7b1 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Sun, 27 Sep 2026 15:06:42 -0400
 Subject: [PATCH 06/11] ALSA: hda/ca0132: add an AE-7 Direct Mode for
@@ -80,7 +80,6 @@ it over at once when it works in the new mode (Direct Mode: stereo,
 DSP: up to 96 kHz), otherwise return -EBUSY. A mutex serializes the
 switch with prepare and cleanup.
 
-Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
  sound/hda/codecs/ca0132.c | 554 +++++++++++++++++++++++++++++++++++++-

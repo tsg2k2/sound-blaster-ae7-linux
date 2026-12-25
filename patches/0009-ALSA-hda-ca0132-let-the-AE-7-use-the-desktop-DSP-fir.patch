@@ -1,4 +1,4 @@
-From e04e235b728947f8d45f9d9a7d9e260c0889fe42 Mon Sep 17 00:00:00 2001
+From 86165f1cc19f16ada89f841e04e4521d84d2a79a Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Mon, 28 Sep 2026 19:48:22 -0400
 Subject: [PATCH 09/11] ALSA: hda/ca0132: let the AE-7 use the desktop DSP
@@ -11,7 +11,6 @@ counts, capture and the effects work as with ctefx.bin. Try
 ctefx-desktop.bin for the AE-7 as well, as for those cards, and log
 which firmware was loaded.
 
-Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
  sound/hda/codecs/ca0132.c | 4 +++-

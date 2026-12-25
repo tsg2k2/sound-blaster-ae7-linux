@@ -1,4 +1,4 @@
-From 68bf970e012d43360cc962a754f4cc9b29e4af52 Mon Sep 17 00:00:00 2001
+From 927337f8171214b2394cd3eb3b73aae426927803 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:44:40 -0400
 Subject: [PATCH 04/11] ALSA: hda/ca0132: add AE-7 LED switch and DAC volume
@@ -33,7 +33,6 @@ bridge reports completion (bit 23 of register 0x20c, after about
 0.3 ms), so wait for that instead of the fixed 20 ms; the other cards
 keep the delay.
 
-Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
  sound/hda/codecs/ca0132.c | 169 ++++++++++++++++++++++++++++++++++++--

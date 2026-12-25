@@ -1,4 +1,4 @@
-From d588b4c115edc6ab12347241038e06f294ff34eb Mon Sep 17 00:00:00 2001
+From 72a2d474ab2671809a17aad666004da1e9a6b046 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Mon, 28 Sep 2026 15:34:59 -0400
 Subject: [PATCH 08/11] ALSA: hda/ca0132: keep the AE-7 codec powered while
@@ -14,7 +14,6 @@ AE-7 from the first control build until the driver goes away.
 (pm_runtime_forbid() does not stick: the controller's power_save setting
 re-allows runtime PM after the codec registers.)
 
-Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
  sound/hda/codecs/ca0132.c | 15 +++++++++++++++

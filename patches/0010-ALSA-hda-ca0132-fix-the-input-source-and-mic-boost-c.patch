@@ -1,4 +1,4 @@
-From 97878a07908567e0827e8ff331d0ff4393a8521d Mon Sep 17 00:00:00 2001
+From c17d75a2ff72a4ec19dfd7905b49390d98e6ec0f Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:45:01 -0400
 Subject: [PATCH 10/11] ALSA: hda/ca0132: fix the input source and mic boost
@@ -58,7 +58,6 @@ leave 0x28 alone (for "Mic" too); for "Mic" set the 80% bias again. Also
 clear the mic boost on both channels of the amplifier for "Line", not
 just the left one.
 
-Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
  sound/hda/codecs/ca0132.c | 130 ++++++++++++++++++++++++++++++++------

@@ -1,4 +1,4 @@
-From a3f38e99ce6e1127297e8c549b0e0aa5ec523f44 Mon Sep 17 00:00:00 2001
+From 2fca6a6a6b55615e223c3c28fdf44c1db31c7633 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 16:54:40 -0400
 Subject: [PATCH 03/11] ALSA: hda/ca0132: add speaker calibration controls
@@ -23,7 +23,6 @@ The default delay tables are now kept in microseconds and converted with
 a small integer-only helper; the resulting values are bit-identical to
 the previous floating point constants.
 
-Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
  sound/hda/codecs/ca0132.c | 362 ++++++++++++++++++++++++++++++++++----

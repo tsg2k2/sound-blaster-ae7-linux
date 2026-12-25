@@ -1,4 +1,4 @@
-From 19f36697234b56f71aa89925bf1b4cb17ef2bb04 Mon Sep 17 00:00:00 2001
+From b56b091efdf72802e43178d342767cd090e6c896 Mon Sep 17 00:00:00 2001
 From: Yury Ilyanok <yury.ilyanok@gmail.com>
 Date: Thu, 24 Sep 2026 11:45:15 -0400
 Subject: [PATCH 05/11] ALSA: hda/ca0132: enable the AE-7 S/PDIF input and
@@ -30,7 +30,6 @@ Keep node 0x09 on stream 0x01 and set dig_in for the AE-7, so the
 "CA0132 Digital" PCM gets a capture stream and the IEC958 capture
 controls are created, as on the Sound Blaster Z.
 
-Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Yury Ilyanok <yury.ilyanok@gmail.com>
 ---
  sound/hda/codecs/ca0132.c | 22 +++++++++++++++-------
